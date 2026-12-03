@@ -2,6 +2,15 @@ server:
   port: 8080
   servlet:
     context-path: /api
+  tomcat:
+    # 默认 200 线程，2000 并发时大量请求排队等线程（§13 性能优化实测）。
+    # 提到 400 减少排队；线程栈是虚拟内存、按需分配，4G 机器可承受。
+    # 用环境变量便于压测时调不同值对比，不改代码。
+    threads:
+      max: ${TOMCAT_MAX_THREADS:400}
+      min-spare: ${TOMCAT_MIN_SPARE:20}
+    accept-count: ${TOMCAT_ACCEPT_COUNT:200}   # 连接队列，默认 100
+    max-connections: ${TOMCAT_MAX_CONNECTIONS:10000}
 
 spring:
   application:
