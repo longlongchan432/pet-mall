@@ -37,6 +37,7 @@ class SeckillServiceImplTest {
     @Mock private OrderService orderService;
     @Mock private RMapCache<String, String> claim;
     @Mock private RMapCache<String, String> result;
+    @Mock private RMapCache<String, String> meta;
     @Mock private RAtomicLong stock;
     @Mock private RScoredSortedSet<String> winners;
     @Mock private RStream<String, String> stream;
@@ -58,12 +59,17 @@ class SeckillServiceImplTest {
         activity.setEndTime(new Date(System.currentTimeMillis() + 3600000));
 
         Mockito.lenient().when(activityMapper.selectById(1001L)).thenReturn(activity);
-        // claim / result / init 按 key 返回不同 mock
+        // claim / result / activity 元数据按 key 返回不同 mock
         Mockito.lenient().when(redisson.getMapCache(anyString())).thenAnswer(inv -> {
             String key = inv.getArgument(0);
             if (key.startsWith("petmall:seckill:result:")) return result;
+            if (key.startsWith("petmall:seckill:activity:")) return meta;
             return claim;
         });
+        // §13 快速拒绝：默认库存充足、claim 不存在、activity 元数据不存在（回退 DB）
+        Mockito.lenient().when(stock.isExists()).thenReturn(true);
+        Mockito.lenient().when(stock.get()).thenReturn(100L);
+        Mockito.lenient().when(meta.isExists()).thenReturn(false);
         Mockito.lenient().when(redisson.getAtomicLong(anyString())).thenReturn(stock);
         Mockito.lenient().doReturn(winners).when(redisson).getScoredSortedSet(anyString());
         Mockito.lenient().doReturn(stream).when(redisson).getStream(anyString());
@@ -205,6 +211,63 @@ class SeckillServiceImplTest {
         verify(result).put(eq("status"), eq("FAILED"), anyLong(), any());
         verify(script).eval(any(), anyString(), any(), anyList(), eq("1")); // 回补 Redis 库存
         verify(stream).ack(eq("petmall:seckill:group"), any(StreamMessageId.class));
+    }
+
+    // ── §13 快速拒绝 ──────────────────────────────────────────────
+
+    @Test
+    void buy_rejectsExistingClaimBeforeTouchingStockOrDb() {
+        // 已抢过：claim.isExists() 命中就直接返回，不碰库存、不查活动
+        when(claim.isExists()).thenReturn(true);
+
+        Map<String, Object> r = seckillService.buy(1001L, 7L);
+
+        assertEquals("FAILED", r.get("status"));
+        assertEquals("每人限购一次", r.get("reason"));
+        verify(stock, never()).get();
+        verify(stock, never()).decrementAndGet();
+        verify(activityMapper, never()).selectById(anyLong());
+    }
+
+    @Test
+    void buy_rejectsSoldOutBeforeTouchingDbOrClaimWrite() {
+        // 库存卖完：stock.get()<=0 直接返回，不写 claim、不查活动
+        when(stock.get()).thenReturn(0L);
+
+        Map<String, Object> r = seckillService.buy(1001L, 7L);
+
+        assertEquals("FAILED", r.get("status"));
+        assertEquals("已抢完", r.get("reason"));
+        verify(claim, never()).putIfAbsent(anyString(), anyString(), anyLong(), any());
+        verify(activityMapper, never()).selectById(anyLong());
+    }
+
+    @Test
+    void buy_readsActivityFromRedisMetaWithoutDb() {
+        // 活动元数据在 Redis：buy 不再查 DB
+        when(meta.isExists()).thenReturn(true);
+        when(meta.get("productId")).thenReturn("1");
+        when(meta.get("startTime")).thenReturn(String.valueOf(System.currentTimeMillis() - 60000));
+        when(meta.get("endTime")).thenReturn(String.valueOf(System.currentTimeMillis() + 3600000));
+        when(meta.get("status")).thenReturn("1");
+        when(stock.decrementAndGet()).thenReturn(99L);
+
+        Map<String, Object> r = seckillService.buy(1001L, 7L);
+
+        assertEquals("QUEUED", r.get("status"));
+        verify(activityMapper, never()).selectById(anyLong());
+    }
+
+    @Test
+    void buy_fallsBackToDbWhenRedisMetaMissing() {
+        // Redis 元数据缺失 → 回退 DB（未初始化也能抢，保证正确性）
+        when(meta.isExists()).thenReturn(false);
+        when(stock.decrementAndGet()).thenReturn(99L);
+
+        Map<String, Object> r = seckillService.buy(1001L, 7L);
+
+        assertEquals("QUEUED", r.get("status"));
+        verify(activityMapper).selectById(1001L);
     }
 
     private Map<String, String> fields() {

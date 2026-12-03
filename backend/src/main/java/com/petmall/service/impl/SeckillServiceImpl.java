@@ -83,6 +83,9 @@ public class SeckillServiceImpl implements SeckillService {
             meta.put("productId", String.valueOf(act.getProductId()));
             meta.put("total", String.valueOf(act.getStock()));
             meta.put("status", String.valueOf(act.getStatus()));
+            // §13 性能优化：时间也写进 Redis，buy() 不再查 DB 判断活动时间
+            meta.put("startTime", String.valueOf(act.getStartTime().getTime()));
+            meta.put("endTime", String.valueOf(act.getEndTime().getTime()));
             // P2：确保消费组存在（stream 不存在时自动创建）
             RStream<String, String> stream = redisson.getStream(STREAM);
             try {
@@ -99,17 +102,29 @@ public class SeckillServiceImpl implements SeckillService {
 
     @Override
     public Map<String, Object> buy(Long activityId, Long userId) {
-        SeckillActivity act = activityMapper.selectById(activityId);
-        if (act == null || act.getStatus() == null || act.getStatus() != 1) {
-            return fail("活动未开始或已结束");
-        }
         long now = System.currentTimeMillis();
-        if (now < act.getStartTime().getTime() || now > act.getEndTime().getTime()) {
+
+        // ── §13 快速拒绝：只读 Redis，不查 DB、不写任何 key ────────
+        RMapCache<String, String> claim = redisson.getMapCache(CLAIM + activityId + ":" + userId);
+        if (claim.isExists()) {
+            return fail("每人限购一次");           // 1 次 Redis，语义优先
+        }
+        RAtomicLong stock = redisson.getAtomicLong(STOCK + activityId);
+        if (!stock.isExists() || stock.get() <= 0) {
+            return fail("已抢完");                 // 1 次 Redis，挡掉绝大多数后来者
+        }
+
+        // ── 活动信息：优先读 Redis 元数据，未初始化时回退 DB ──────
+        SeckillActivity act = activityFromRedis(activityId);
+        if (act == null) {
+            act = activityMapper.selectById(activityId);
+        }
+        if (act == null || act.getStatus() == null || act.getStatus() != 1
+                || now < act.getStartTime().getTime() || now > act.getEndTime().getTime()) {
             return fail("活动未开始或已结束");
         }
 
-        // ① 抢占资格（HSETNX 语义，一人一单第一道门）
-        RMapCache<String, String> claim = redisson.getMapCache(CLAIM + activityId + ":" + userId);
+        // ① 原子抢占资格（并发临界点仍需它兜底）
         long claimTtl = Math.max(60, (act.getEndTime().getTime() - now) / 1000 + 600);
         if (claim.putIfAbsent("status", "CLAIMED", claimTtl, TimeUnit.SECONDS) != null) {
             return fail("每人限购一次");
@@ -119,8 +134,7 @@ public class SeckillServiceImpl implements SeckillService {
         boolean stockTaken = false;
         String messageId = UUID.randomUUID().toString().replace("-", "");
         try {
-            // ② 原子扣库存
-            RAtomicLong stock = redisson.getAtomicLong(STOCK + activityId);
+            // ② 原子扣库存（最终防线：快速检查通过后仍可能被别人抢走）
             if (stock.decrementAndGet() < 0) {
                 stock.incrementAndGet();
                 rollback(claim, activityId, false);
@@ -324,6 +338,32 @@ public class SeckillServiceImpl implements SeckillService {
             data.put(e.getKey(), e.getValue());
         }
         return data;
+    }
+
+    /**
+     * 从 Redis 元数据还原活动（§13：buy() 不再查 DB）。
+     * 未初始化 / 字段缺失 / 解析失败都返回 null，调用方回退到 DB，保证正确性。
+     */
+    private SeckillActivity activityFromRedis(Long activityId) {
+        try {
+            RMapCache<String, String> meta = redisson.getMapCache(ACTIVITY + activityId);
+            if (!meta.isExists()) return null;
+            String pid = meta.get("productId");
+            String st = meta.get("startTime");
+            String et = meta.get("endTime");
+            String status = meta.get("status");
+            if (pid == null || st == null || et == null || status == null) return null;
+            SeckillActivity act = new SeckillActivity();
+            act.setId(activityId);
+            act.setProductId(Long.valueOf(pid));
+            act.setStartTime(new Date(Long.valueOf(st)));
+            act.setEndTime(new Date(Long.valueOf(et)));
+            act.setStatus(Integer.valueOf(status));
+            return act;
+        } catch (Exception e) {
+            log.debug("活动 Redis 元数据不可用 actId={}: {}", activityId, e.getMessage());
+            return null;
+        }
     }
 
     /** 原子回滚：删 claim + 可选回补库存。 */
