@@ -1,18 +1,15 @@
-# 后端（Spring Boot 2.7.18 + JDK 1.8）镜像：两阶段构建
-# 不在本地先打包再 COPY jar —— 让镜像自洽，虚拟机/CI 上同一条命令就能出镜像
-FROM maven:3.8.6-openjdk-8 AS build
-WORKDIR /src
-# 先只拷 pom 拉依赖：改代码不会重下依赖。若这行在某些网络下报错，删掉它直接和源码一起 package 也能成功
-COPY pom.xml .
-RUN mvn -B -q dependency:resolve
-COPY src ./src
-RUN mvn -B -q package -DskipTests
-
-# 运行阶段只要 JRE8，镜像小一半
+# 后端运行镜像：Windows 本地 mvn package 出 jar → COPY 进镜像，容器只负责运行。
+# 这样做的好处：构建在开发者本机完成（依赖已缓存，秒级），容器里不再拉 maven:3.8.6
+# 基础镜像 + 下载依赖，部署镜像体积也小得多。
+#
+# 重新上线流程：
+#   cd backend && mvn -q package -DskipTests
+#   把 target/pet-travel-station-1.0.0.jar 传到虚拟机的 /opt/pet-mall/backend/target/
+#   docker compose up -d --build petmall-backend
 FROM eclipse-temurin:8-jre
 WORKDIR /app
-COPY --from=build /src/target/pet-travel-station-1.0.0.jar app.jar
+COPY pet-travel-station-1.0.0.jar app.jar
 EXPOSE 8080
 # 配置全部由 docker-compose.yml 用环境变量注入（TZ / FILE_STORAGE_TYPE / FILE_UPLOAD_PATH /
-# SPRING_DATASOURCE_URL），这里不为某台机器写死任何值
+# SPRING_DATASOURCE_URL / DB_PASSWORD 等），这里不为某台机器写死任何值
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

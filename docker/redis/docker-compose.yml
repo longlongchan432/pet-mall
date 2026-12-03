@@ -1,0 +1,25 @@
+# 宠物驿站 AI 服务用的 Redis（部署在 192.168.100.129 虚拟机）
+#
+# 启动：cd /opt/petmall-redis && docker compose up -d
+# 说明：宿主机 6390 -> 容器 6379，避开该虚拟机上已有的原生 Redis 6379/6380/6381。
+# 数据卷 ./data 开启 AOF 持久化，容器重建不丢数据。
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: petmall-redis
+    restart: unless-stopped
+    ports:
+      - "6390:6379"
+    command: >-
+      redis-server
+      --requirepass ${REDIS_PASSWORD:-123456}
+      --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD:-123456} ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5

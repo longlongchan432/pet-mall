@@ -38,7 +38,11 @@ public class WebConfig implements WebMvcConfigurer {
                 .addPathPatterns("/**")
                 .excludePathPatterns("/user/login", "/user/register", "/user/public/**",
                         "/product/public/**", "/category/public/**", "/file/upload", "/upload/**",
-                        "/review/product/**",
+                        "/review/product/**", "/review/summary/**",
+                        // 秒杀活动列表：商品详情页要展示秒杀入口，未登录也能看（点抢购时再要求登录）
+                        "/seckill/activities",
+                        // 支付宝异步通知由支付宝服务器调用，不携带我们的 JWT
+                        "/pay/alipay/notify",
                         // 异常转发到 /error 时不该再走登录校验，否则真实错误会被盖成 401
                         "/error");
     }

@@ -1,8 +1,15 @@
 package com.petmall.service.impl;
 
+import com.alipay.api.response.AlipayTradeQueryResponse;
+import com.petmall.config.AlipayProperties;
 import com.petmall.entity.*;
 import com.petmall.mapper.*;
+import com.petmall.pay.AlipayGateway;
+import com.petmall.pay.AlipayPayResult;
 import com.petmall.service.OrderService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -16,6 +23,8 @@ import java.util.UUID;
 
 @Service
 public class OrderServiceImpl implements OrderService {
+    private static final Logger log = LoggerFactory.getLogger(OrderServiceImpl.class);
+
     @Autowired
     private OrderMapper orderMapper;
     @Autowired
@@ -27,9 +36,15 @@ public class OrderServiceImpl implements OrderService {
     @Autowired
     private PaymentMapper paymentMapper;
     @Autowired
+    private PaymentAnomalyMapper anomalyMapper;
+    @Autowired
+    private AlipayProperties alipayProperties;
+    @Autowired
     private com.petmall.mapper.UserMapper userMapper;
     @Autowired
     private com.petmall.service.CouponService couponService;
+    @Autowired
+    private AlipayGateway alipayGateway;
 
     // 待支付订单超时时间（分钟），可用 application.yml 的 order.pay.timeout-minutes 调整
     @Value("${order.pay.timeout-minutes:30}")
@@ -79,8 +94,10 @@ public class OrderServiceImpl implements OrderService {
             }
         }
 
-        // 清空购物车
-        cartMapper.deleteByUserId(order.getUserId());
+        // 清空购物车（秒杀订单不清：秒杀是独立链路，不应该动用户购物车）
+        if (order.getActivityId() == null) {
+            cartMapper.deleteByUserId(order.getUserId());
+        }
 
         return order;
     }
@@ -131,6 +148,11 @@ public class OrderServiceImpl implements OrderService {
         if (order == null || order.getStatus() != 0) {
             return false;
         }
+        // 只接受余额支付：支付宝/微信必须走 /pay/* 独立链路（要有第三方回调才算支付成功）。
+        // 否则任何人传 paymentMethod=1 就能把订单标成已支付，一分钱不付（历史漏洞）
+        if (paymentMethod == null || paymentMethod != 4) {
+            throw new RuntimeException("该支付方式需通过对应支付渠道完成，请重新选择");
+        }
         // 优惠券计算实付
         java.math.BigDecimal paidAmount = couponService.applyCoupon(order.getTotalAmount(), couponUserId, order.getUserId());
         // 4-余额支付：校验并扣减余额
@@ -152,16 +174,30 @@ public class OrderServiceImpl implements OrderService {
             userMapper.updateBalance(order.getUserId(), paidAmount.negate());
         }
 
-        Payment payment = new Payment();
-        payment.setPaymentNo("PAY" + System.currentTimeMillis());
-        payment.setOrderId(orderId);
-        payment.setOrderNo(order.getOrderNo());
-        payment.setAmount(paidAmount);
-        payment.setPaymentMethod(paymentMethod);
-        payment.setStatus(1); // 已支付
-        payment.setCreateTime(new Date());
-        payment.setPayTime(new Date());
-        paymentMapper.insert(payment);
+        // 一单只允许一条支付记录：如果之前发起过支付宝（待支付），直接复用并改成本次余额支付，
+        // 否则会出现“一条待支付 + 一条已支付”，退款和关单都不知道该认哪条
+        Payment payment = paymentMapper.selectByOrderId(orderId);
+        boolean pendingAlipay = payment != null
+                && Integer.valueOf(1).equals(payment.getPaymentMethod())
+                && Integer.valueOf(0).equals(payment.getStatus());
+        if (payment == null) {
+            payment = new Payment();
+            payment.setPaymentNo("PAY" + System.currentTimeMillis());
+            payment.setOrderId(orderId);
+            payment.setOrderNo(order.getOrderNo());
+            payment.setAmount(paidAmount);
+            payment.setPaymentMethod(paymentMethod);
+            payment.setStatus(1); // 已支付
+            payment.setCreateTime(new Date());
+            payment.setPayTime(new Date());
+            paymentMapper.insert(payment);
+        } else {
+            payment.setAmount(paidAmount);
+            payment.setPaymentMethod(paymentMethod);
+            payment.setStatus(1);
+            payment.setPayTime(new Date());
+            paymentMapper.update(payment);
+        }
 
         // 券标记已使用
         couponService.useCoupon(couponUserId, orderId);
@@ -170,7 +206,113 @@ public class OrderServiceImpl implements OrderService {
         if (orderMapper.payIfUnpaid(orderId, new Date()) == 0) {
             throw new RuntimeException("订单已取消或状态已变更，请刷新后重试");
         }
+        // 余额付完后，之前那个支付宝待支付单必须关掉，否则用户还能再付一次
+        if (pendingAlipay) {
+            alipayGateway.close(order.getOrderNo());
+        }
         return true;
+    }
+
+    @Override
+    public void prepareAlipayPayment(Order order) {
+        // 同一订单复用同一 out_trade_no（=订单号），已有支付记录就不再插一条
+        if (paymentMapper.selectByOrderId(order.getId()) != null) {
+            return;
+        }
+        Payment payment = new Payment();
+        payment.setPaymentNo("PAY" + order.getOrderNo());
+        payment.setOrderId(order.getId());
+        payment.setOrderNo(order.getOrderNo());
+        payment.setAmount(order.getTotalAmount());
+        payment.setPaymentMethod(1); // 1-支付宝
+        payment.setStatus(0);        // 待支付
+        payment.setCreateTime(new Date());
+        paymentMapper.insert(payment);
+    }
+
+    @Override
+    @Transactional
+    public AlipayPayResult confirmAlipayPayment(String orderNo, String tradeNo, BigDecimal amount) {
+        Order order = orderMapper.selectByOrderNo(orderNo);
+        if (order == null) {
+            log.warn("支付宝回调：订单不存在 orderNo={}", orderNo);
+            recordAnomaly(orderNo, tradeNo, amount, "订单不存在");
+            return AlipayPayResult.ANOMALY;
+        }
+        // 金额必须与订单金额一致，防止改价或伪造通知
+        if (order.getTotalAmount() == null || order.getTotalAmount().compareTo(amount) != 0) {
+            log.error("支付宝回调金额不一致 orderNo={} 订单={} 回调={}",
+                    orderNo, order.getTotalAmount(), amount);
+            recordAnomaly(orderNo, tradeNo, amount, "金额与订单不一致");
+            return AlipayPayResult.ANOMALY;
+        }
+        Payment payment = paymentMapper.selectByOrderId(order.getId());
+        if (payment != null && Integer.valueOf(1).equals(payment.getStatus())) {
+            if (tradeNo != null && tradeNo.equals(payment.getTradeNo())) {
+                return AlipayPayResult.DUPLICATE; // 同一笔交易的重复通知
+            }
+            // 订单已经被余额付过（或换了一笔交易又付一次）：这笔钱不该收，原路退回
+            log.warn("订单 {} 已通过渠道 {} 支付，又收到支付宝付款 tradeNo={}，按异常处理",
+                    orderNo, payment.getPaymentMethod(), tradeNo);
+            recordAnomaly(orderNo, tradeNo, amount, "订单已通过其它方式支付");
+            return AlipayPayResult.ANOMALY;
+        }
+        if (order.getStatus() == null || order.getStatus() != 0) {
+            log.warn("订单 {} 当前状态 {}，收到支付宝付款 tradeNo={}，按异常处理",
+                    orderNo, order.getStatus(), tradeNo);
+            recordAnomaly(orderNo, tradeNo, amount, order.getStatus() == 4 ? "订单已取消" : "订单状态异常");
+            return AlipayPayResult.ANOMALY;
+        }
+        if (payment == null) {
+            payment = new Payment();
+            payment.setPaymentNo("PAY" + orderNo);
+            payment.setOrderId(order.getId());
+            payment.setOrderNo(orderNo);
+            payment.setAmount(amount);
+            payment.setPaymentMethod(1);
+            payment.setCreateTime(new Date());
+            paymentMapper.insert(payment);
+        }
+        payment.setTradeNo(tradeNo);
+        payment.setStatus(1);
+        payment.setPayTime(new Date());
+        payment.setNotifyTime(new Date());
+        paymentMapper.update(payment);
+
+        // 与超时取消互斥：只有仍是待支付(0)才能置为待发货(1)
+        if (orderMapper.payIfUnpaid(order.getId(), new Date()) == 0) {
+            throw new RuntimeException("订单状态已变更，请人工核对 orderNo=" + orderNo);
+        }
+        log.info("支付宝支付成功 orderNo={} tradeNo={} amount={}", orderNo, tradeNo, amount);
+        return AlipayPayResult.PAID;
+    }
+
+    /**
+     * 记录“钱收了但订单不该收”的流水，并尽量原路退回。
+     *
+     * <p>自动退款成功就直接标记已处理；失败（或缺交易号）留 handled=0，等人工核对。
+     */
+    private void recordAnomaly(String orderNo, String tradeNo, BigDecimal amount, String reason) {
+        boolean refunded = false;
+        if (tradeNo != null && !tradeNo.trim().isEmpty()) {
+            refunded = alipayGateway.refund(tradeNo, orderNo, amount);
+        }
+        PaymentAnomaly anomaly = new PaymentAnomaly();
+        anomaly.setOrderNo(orderNo == null ? "" : orderNo);
+        anomaly.setTradeNo(tradeNo);
+        anomaly.setAmount(amount);
+        anomaly.setReason(reason);
+        anomaly.setAutoRefunded(refunded ? 1 : 0);
+        anomaly.setHandled(refunded ? 1 : 0);
+        anomaly.setCreateTime(new Date());
+        anomaly.setHandleTime(refunded ? new Date() : null);
+        anomaly.setRemark(refunded ? "已自动原路退回" : "需人工退款");
+        try {
+            anomalyMapper.insert(anomaly);
+        } catch (DuplicateKeyException e) {
+            // 支付宝会重发通知，同一 trade_no 只记一条
+            log.info("异常流水已存在，跳过 orderNo={} tradeNo={}", orderNo, tradeNo);
+        }
     }
 
     @Override
@@ -227,6 +369,64 @@ public class OrderServiceImpl implements OrderService {
     }
 
     /**
+     * 主动查单：回调丢失时的兜底（用户关掉收银台也能最终一致）。
+     * 不抛异常——查不到、未支付、网络抖动都静默跳过，下一轮再来。
+     */
+    @Override
+    public boolean syncAlipayPayment(String orderNo) {
+        try {
+            AlipayTradeQueryResponse resp = alipayGateway.query(orderNo);
+            if (resp == null || !resp.isSuccess()) {
+                return false;
+            }
+            String status = resp.getTradeStatus();
+            if (!"TRADE_SUCCESS".equals(status) && !"TRADE_FINISHED".equals(status)) {
+                return false; // WAIT_BUYER_PAY / CLOSED 等都不入账
+            }
+            BigDecimal amount = new BigDecimal(resp.getTotalAmount());
+            AlipayPayResult result = confirmAlipayPayment(orderNo, resp.getTradeNo(), amount);
+            if (result == AlipayPayResult.PAID) {
+                log.info("查单补偿入账 orderNo={} tradeNo={}", orderNo, resp.getTradeNo());
+                return true;
+            }
+            if (result == AlipayPayResult.ANOMALY) {
+                log.warn("查单补偿发现异常 orderNo={} tradeNo={}（已记流水）", orderNo, resp.getTradeNo());
+            }
+        } catch (Exception e) {
+            log.debug("查单未成功 orderNo={}: {}", orderNo, e.getMessage());
+        }
+        return false;
+    }
+
+    /**
+     * 定时查单兜底：扫描仍待支付的支付宝订单，主动向支付宝核对。
+     *
+     * <p>为什么需要：cpolar 免费域名重启会变，回调可能发到旧地址；即使回调正常，
+     * 运营商抖动也可能丢通知。这里每 30 秒扫一次最近 2 小时内的待支付单，
+     * 查到 TRADE_SUCCESS 就走与回调完全相同的 confirmAlipayPayment（幂等、金额校验、异常流水共用）。
+     *
+     * <p>不加 @Transactional：外部 HTTP 调用不能占着数据库连接；每条订单各自进 confirm 的事务。
+     * 多实例部署时同一订单可能被重复查，但 confirmAlipayPayment 幂等，不会重复入账。
+     */
+    @Scheduled(initialDelay = 20_000L, fixedDelay = 30_000L)
+    public int reconcilePendingAlipayOrders() {
+        if (!alipayProperties.isReady()) {
+            return 0; // 支付宝未配置（或凭据缺失）时静默跳过
+        }
+        Date since = new Date(System.currentTimeMillis() - 2 * 60 * 60 * 1000L);
+        int synced = 0;
+        for (Payment pending : paymentMapper.selectPendingAlipay(since, 50)) {
+            if (pending.getOrderNo() == null) {
+                continue;
+            }
+            if (syncAlipayPayment(pending.getOrderNo())) {
+                synced++;
+            }
+        }
+        return synced;
+    }
+
+    /**
      * 定时取消超时未支付的订单并回补库存。
      * ponytail: 进程内单实例调度够用；多实例同时跑也不会重复取消（cancelIfUnpaid 是条件更新），
      * 只是多几轮空查询。真要集群化再上 Quartz/分布式锁。
@@ -242,6 +442,15 @@ public class OrderServiceImpl implements OrderService {
             }
             for (OrderItem item : orderItemMapper.selectByOrderId(id)) {
                 productMapper.updateStock(item.getProductId(), item.getQuantity());
+            }
+            // 支付宝待支付单要一并关掉，否则订单已取消但用户仍能付款
+            Payment pending = paymentMapper.selectByOrderId(id);
+            if (pending != null && Integer.valueOf(1).equals(pending.getPaymentMethod())
+                    && Integer.valueOf(0).equals(pending.getStatus())) {
+                Order cancelledOrder = orderMapper.selectById(id);
+                if (cancelledOrder != null) {
+                    alipayGateway.close(cancelledOrder.getOrderNo());
+                }
             }
             cancelled++;
         }
@@ -270,11 +479,35 @@ public class OrderServiceImpl implements OrderService {
 
         if (agree) {
             // 商家同意退款
-            // 1. 将金额退回用户余额
-            userMapper.updateBalance(order.getUserId(), order.getTotalAmount());
+            // 1. 按实付金额退回余额：支付时扣的是券后价（见 payOrder 的 paidAmount），
+            //    若按订单原价退，用券的那部分差额会被白送给用户
+            Payment payment = paymentMapper.selectByOrderId(orderId);
+            BigDecimal refundAmount = order.getTotalAmount();
+            if (payment != null && payment.getAmount() != null) {
+                refundAmount = payment.getAmount();
+            } else {
+                log.warn("订单 {} 缺少支付记录，按订单原价 {} 退款", order.getOrderNo(), refundAmount);
+            }
+
+            // 按渠道原路退回：余额支付退回余额；支付宝必须调 alipay.trade.refund，
+            // 否则钱会凭空多进用户余额（支付宝那边一分没退，平台白送一笔）
+            int method = (payment != null && payment.getPaymentMethod() != null)
+                    ? payment.getPaymentMethod() : 4;
+            if (method == 1) {
+                String tradeNo = payment.getTradeNo();
+                if (tradeNo == null || tradeNo.trim().isEmpty()) {
+                    // 历史脏数据：标了支付宝却没有交易号，说明当时根本没真实付款。
+                    // 这种单不能退余额（凭空造钱），只改状态 + 回补库存，留日志人工核对
+                    log.error("订单 {} 标记为支付宝但没有 trade_no，跳过退款金额，仅恢复订单与库存", order.getOrderNo());
+                } else if (!alipayGateway.refund(tradeNo, order.getOrderNo(), refundAmount)) {
+                    // 退款失败必须抛异常回滚：订单留在“退款中”让商家重试，不能先把状态和库存改了
+                    throw new RuntimeException("支付宝退款失败，请稍后重试或联系客服");
+                }
+            } else {
+                userMapper.updateBalance(order.getUserId(), refundAmount);
+            }
 
             // 2. 更新支付记录状态
-            Payment payment = paymentMapper.selectByOrderId(orderId);
             if (payment != null) {
                 payment.setStatus(2); // 已退款
                 paymentMapper.update(payment);

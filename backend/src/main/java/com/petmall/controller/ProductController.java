@@ -1,12 +1,15 @@
 package com.petmall.controller;
 
+import com.petmall.common.PageResult;
 import com.petmall.common.Result;
+import com.petmall.dto.ProductQuery;
 import com.petmall.entity.Product;
 import com.petmall.service.ProductService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
+import java.math.BigDecimal;
 import java.util.List;
 
 @RestController
@@ -16,17 +19,47 @@ public class ProductController {
     private ProductService productService;
 
     @GetMapping("/public/list")
-    public Result<List<Product>> getProductList(@RequestParam(required = false) String name,
-                                                 @RequestParam(required = false) Long categoryId,
-                                                 @RequestParam(required = false) Integer status) {
-        List<Product> products = productService.getProductList(name, categoryId, null, status);
-        return Result.success(products);
+    public Result<PageResult<Product>> getProductList(@RequestParam(required = false) String name,
+                                                      @RequestParam(required = false) Long categoryId,
+                                                      @RequestParam(required = false) Integer status,
+                                                      @RequestParam(defaultValue = "1") Integer page,
+                                                      @RequestParam(defaultValue = "12") Integer size,
+                                                      @RequestParam(required = false) String sort,
+                                                      @RequestParam(required = false) BigDecimal minPrice,
+                                                      @RequestParam(required = false) BigDecimal maxPrice) {
+        ProductQuery query = new ProductQuery();
+        query.setName(name);
+        query.setCategoryId(categoryId);
+        query.setStatus(status);
+        query.setSort(sort);
+        query.setMinPrice(minPrice);
+        query.setMaxPrice(maxPrice);
+        applyPage(query, page, size);
+        return Result.success(productService.getProductPage(query));
     }
 
     @GetMapping("/public/search")
-    public Result<List<Product>> searchProducts(@RequestParam String keyword) {
-        List<Product> products = productService.searchProducts(keyword);
-        return Result.success(products);
+    public Result<PageResult<Product>> searchProducts(@RequestParam String keyword,
+                                                      @RequestParam(defaultValue = "1") Integer page,
+                                                      @RequestParam(defaultValue = "12") Integer size,
+                                                      @RequestParam(required = false) String sort,
+                                                      @RequestParam(required = false) BigDecimal minPrice,
+                                                      @RequestParam(required = false) BigDecimal maxPrice) {
+        ProductQuery query = new ProductQuery();
+        query.setKeyword(keyword);
+        query.setSort(sort);
+        query.setMinPrice(minPrice);
+        query.setMaxPrice(maxPrice);
+        applyPage(query, page, size);
+        return Result.success(productService.searchProductPage(query));
+    }
+
+    /** 页码与页大小收敛：size 上限 60，避免一次性把整库拉出来。 */
+    private void applyPage(ProductQuery query, Integer page, Integer size) {
+        int p = (page == null || page < 1) ? 1 : page;
+        int s = (size == null || size < 1) ? 12 : Math.min(size, 60);
+        query.setSize(s);
+        query.setOffset((p - 1) * s);
     }
 
     @GetMapping("/public/{id}")

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.petmall.mapper.SeckillOpsMapper">
+    <resultMap id="DlqMap" type="com.petmall.entity.SeckillDlq">
+        <id column="id" property="id"/>
+        <result column="activity_id" property="activityId"/>
+        <result column="user_id" property="userId"/>
+        <result column="message_id" property="messageId"/>
+        <result column="reason" property="reason"/>
+        <result column="retry_count" property="retryCount"/>
+        <result column="status" property="status"/>
+        <result column="create_time" property="createTime"/>
+        <result column="handle_time" property="handleTime"/>
+    </resultMap>
+    <resultMap id="ReconcileMap" type="com.petmall.entity.SeckillReconcile">
+        <id column="id" property="id"/>
+        <result column="activity_id" property="activityId"/>
+        <result column="redis_stock" property="redisStock"/>
+        <result column="db_orders" property="dbOrders"/>
+        <result column="db_stock" property="dbStock"/>
+        <result column="expected_stock" property="expectedStock"/>
+        <result column="diff" property="diff"/>
+        <result column="status" property="status"/>
+        <result column="create_time" property="createTime"/>
+    </resultMap>
+
+    <insert id="insertDlq" parameterType="com.petmall.entity.SeckillDlq" useGeneratedKeys="true" keyProperty="id">
+        INSERT IGNORE INTO seckill_dlq (activity_id, user_id, message_id, reason, retry_count)
+        VALUES (#{activityId}, #{userId}, #{messageId}, #{reason}, #{retryCount})
+    </insert>
+    <select id="selectDlq" resultMap="DlqMap">
+        SELECT * FROM seckill_dlq
+        <where>
+            <if test="status != null">status = #{status}</if>
+        </where>
+        ORDER BY create_time DESC LIMIT 100
+    </select>
+    <update id="markDlqHandled">
+        UPDATE seckill_dlq SET status = #{status}, handle_time = NOW() WHERE id = #{id}
+    </update>
+    <update id="incrementDlqRetry">
+        UPDATE seckill_dlq SET retry_count = retry_count + 1 WHERE message_id = #{messageId}
+    </update>
+
+    <insert id="insertReconcile" parameterType="com.petmall.entity.SeckillReconcile" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO seckill_reconcile (activity_id, redis_stock, db_orders, db_stock, expected_stock, diff)
+        VALUES (#{activityId}, #{redisStock}, #{dbOrders}, #{dbStock}, #{expectedStock}, #{diff})
+    </insert>
+    <select id="selectReconcile" resultMap="ReconcileMap">
+        SELECT * FROM seckill_reconcile
+        <where>
+            <if test="status != null">status = #{status}</if>
+        </where>
+        ORDER BY create_time DESC LIMIT 100
+    </select>
+    <update id="markReconcile">
+        UPDATE seckill_reconcile SET status = #{status} WHERE id = #{id}
+    </update>
+
+    <select id="countPendingDlq" resultType="int">
+        SELECT COUNT(*) FROM seckill_dlq WHERE status = 0
+    </select>
+    <select id="countPendingReconcile" resultType="int">
+        SELECT COUNT(*) FROM seckill_reconcile WHERE status = 0
+    </select>
+</mapper>

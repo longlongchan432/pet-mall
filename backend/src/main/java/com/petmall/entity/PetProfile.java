@@ -8,6 +8,7 @@ import java.util.Date;
 public class PetProfile {
     private Long id;
     private Long userId;
+    private String name;           // 宠物名字（同品种多只时用于区分）
     private String petType;        // dog/cat/bird/fish/other
     private String breed;          // 品种
     private Integer ageMonths;     // 年龄（月）

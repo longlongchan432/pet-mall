@@ -13,6 +13,7 @@ public class Order {
     private String userName;
     private Long merchantId;
     private String merchantName;
+    private Long activityId; // 秒杀活动ID（普通订单为 null）
     private BigDecimal totalAmount;
     private Integer status; // 0-待支付 1-待发货 2-待收货 3-已完成 4-已取消 5-退款中 6-已退款
     private String address;

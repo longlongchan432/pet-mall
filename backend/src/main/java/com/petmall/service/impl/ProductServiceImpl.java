@@ -1,5 +1,7 @@
 package com.petmall.service.impl;
 
+import com.petmall.common.PageResult;
+import com.petmall.dto.ProductQuery;
 import com.petmall.entity.Product;
 import com.petmall.mapper.ProductMapper;
 import com.petmall.service.ProductService;
@@ -16,12 +18,31 @@ public class ProductServiceImpl implements ProductService {
 
     @Override
     public List<Product> getProductList(String name, Long categoryId, Long merchantId, Integer status) {
-        return productMapper.selectList(name, categoryId, merchantId, status);
+        ProductQuery query = new ProductQuery();
+        query.setName(name);
+        query.setCategoryId(categoryId);
+        query.setMerchantId(merchantId);
+        query.setStatus(status);
+        return productMapper.selectList(query);
     }
 
     @Override
     public List<Product> searchProducts(String keyword) {
-        return productMapper.selectByKeyword(keyword);
+        ProductQuery query = new ProductQuery();
+        query.setKeyword(keyword);
+        return productMapper.selectByKeyword(query);
+    }
+
+    @Override
+    public PageResult<Product> getProductPage(ProductQuery query) {
+        long total = productMapper.countList(query);
+        return PageResult.of(total, productMapper.selectList(query));
+    }
+
+    @Override
+    public PageResult<Product> searchProductPage(ProductQuery query) {
+        long total = productMapper.countByKeyword(query);
+        return PageResult.of(total, productMapper.selectByKeyword(query));
     }
 
     @Override

@@ -4,6 +4,7 @@
     <resultMap id="BaseResultMap" type="com.petmall.entity.PetProfile">
         <id column="id" property="id"/>
         <result column="user_id" property="userId"/>
+        <result column="name" property="name"/>
         <result column="pet_type" property="petType"/>
         <result column="breed" property="breed"/>
         <result column="age_months" property="ageMonths"/>
@@ -23,13 +24,14 @@
     </select>
 
     <insert id="insert" parameterType="com.petmall.entity.PetProfile" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO pet_profile (user_id, pet_type, breed, age_months, weight_kg, notes, is_primary, create_time, update_time)
-        VALUES (#{userId}, #{petType}, #{breed}, #{ageMonths}, #{weightKg}, #{notes}, #{isPrimary}, #{createTime}, #{updateTime})
+        INSERT INTO pet_profile (user_id, name, pet_type, breed, age_months, weight_kg, notes, is_primary, create_time, update_time)
+        VALUES (#{userId}, #{name}, #{petType}, #{breed}, #{ageMonths}, #{weightKg}, #{notes}, #{isPrimary}, #{createTime}, #{updateTime})
     </insert>
 
     <update id="update" parameterType="com.petmall.entity.PetProfile">
         UPDATE pet_profile
         <set>
+            <if test="name != null">name = #{name},</if>
             <if test="petType != null">pet_type = #{petType},</if>
             <if test="breed != null">breed = #{breed},</if>
             <if test="ageMonths != null">age_months = #{ageMonths},</if>
@@ -38,7 +40,26 @@
             <if test="isPrimary != null">is_primary = #{isPrimary},</if>
             update_time = #{updateTime}
         </set>
-        WHERE id = #{id}
+        <!-- 必须带 user_id：否则传别人的档案 id 也能改（越权） -->
+        WHERE id = #{id} AND user_id = #{userId}
+    </update>
+
+    <!-- 把该用户的主宠物标记清掉，保证“最多一只主宠物” -->
+    <update id="clearPrimary">
+        UPDATE pet_profile SET is_primary = 0, update_time = NOW()
+        WHERE user_id = #{userId} AND is_primary = 1
+    </update>
+
+    <!-- 没有主宠物时补一只（最早创建的）：删掉主宠物后用到 -->
+    <update id="promoteOldest">
+        UPDATE pet_profile SET is_primary = 1, update_time = NOW()
+        WHERE user_id = #{userId}
+          AND id = (
+              SELECT id FROM (
+                  SELECT id FROM pet_profile WHERE user_id = #{userId}
+                  ORDER BY create_time ASC, id ASC LIMIT 1
+              ) t
+          )
     </update>
 
     <delete id="delete">

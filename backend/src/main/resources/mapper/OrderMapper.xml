@@ -38,6 +38,18 @@
         WHERE o.order_no = #{orderNo}
     </select>
 
+    <!-- 秒杀消费者幂等：查该用户该活动已有订单 -->
+    <select id="selectByUserAndActivity" resultMap="BaseResultMap">
+        SELECT o.* FROM `order` o
+        WHERE o.user_id = #{userId} AND o.activity_id = #{activityId}
+        LIMIT 1
+    </select>
+
+    <!-- P3 对账：活动已下单数 -->
+    <select id="countByActivity" resultType="int">
+        SELECT COUNT(*) FROM `order` WHERE activity_id = #{activityId}
+    </select>
+
     <select id="selectByUserId" resultMap="BaseResultMap">
         SELECT o.*, u.username as user_name, m.username as merchant_name
         FROM `order` o
@@ -70,8 +82,8 @@
     </select>
 
     <insert id="insert" parameterType="com.petmall.entity.Order" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO `order` (order_no, user_id, merchant_id, total_amount, status, address, receiver_name, receiver_phone, create_time)
-        VALUES (#{orderNo}, #{userId}, #{merchantId}, #{totalAmount}, #{status}, #{address}, #{receiverName}, #{receiverPhone}, #{createTime})
+        INSERT INTO `order` (order_no, user_id, merchant_id, activity_id, total_amount, status, address, receiver_name, receiver_phone, create_time)
+        VALUES (#{orderNo}, #{userId}, #{merchantId}, #{activityId}, #{totalAmount}, #{status}, #{address}, #{receiverName}, #{receiverPhone}, #{createTime})
     </insert>
 
     <update id="update" parameterType="com.petmall.entity.Order">

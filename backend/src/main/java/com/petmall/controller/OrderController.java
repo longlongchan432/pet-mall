@@ -168,8 +168,13 @@ public class OrderController {
         if (order == null || !order.getMerchantId().equals(merchantId)) {
             return Result.error("订单不存在或无权限");
         }
-        if (orderService.processRefund(orderId, agree)) {
-            return Result.success(agree ? "已同意退款" : "已拒绝退款");
+        try {
+            if (orderService.processRefund(orderId, agree)) {
+                return Result.success(agree ? "已同意退款" : "已拒绝退款");
+            }
+        } catch (Exception e) {
+            // 支付宝退款失败时异常会回滚事务（订单留在“退款中”），这里要给商家可读的原因
+            return Result.error(e.getMessage() != null ? e.getMessage() : "退款处理失败");
         }
         return Result.error("退款处理失败");
     }

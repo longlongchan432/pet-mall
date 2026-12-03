@@ -1,6 +1,8 @@
 package com.petmall.service;
 
 import com.petmall.entity.Order;
+import com.petmall.pay.AlipayPayResult;
+import java.math.BigDecimal;
 import java.util.List;
 
 public interface OrderService {
@@ -16,6 +18,15 @@ public interface OrderService {
     boolean cancelOrder(Long orderId);
     boolean refundOrder(Long orderId);
     boolean processRefund(Long orderId, boolean agree);
+
+    /** 支付宝预下单：落一条待支付记录（幂等，同一订单只建一条） */
+    void prepareAlipayPayment(Order order);
+
+    /** 支付宝回调/查单确认支付：校验金额、幂等更新；订单不该收款时落异常流水并原路退回 */
+    AlipayPayResult confirmAlipayPayment(String orderNo, String tradeNo, BigDecimal amount);
+
+    /** 主动向支付宝查一单并同步状态；查不到/未支付静默跳过，返回是否确认入账。 */
+    boolean syncAlipayPayment(String orderNo);
 }
 
 

@@ -11,6 +11,10 @@ public interface OrderMapper {
     Order selectById(Long id);
     Order selectByOrderNo(String orderNo);
     List<Order> selectByUserId(Long userId);
+    /** 秒杀消费者幂等：该用户该活动是否已有订单（DuplicateKeyException 时查已有单号）。 */
+    Order selectByUserAndActivity(@Param("userId") Long userId, @Param("activityId") Long activityId);
+    /** P3 对账：活动已下单数。 */
+    int countByActivity(@Param("activityId") Long activityId);
     List<Order> selectByMerchantId(Long merchantId);
     List<Order> selectAll(@Param("status") Integer status);
     int insert(Order order);

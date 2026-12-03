@@ -5,6 +5,7 @@
         <id column="id" property="id"/>
         <result column="order_id" property="orderId"/>
         <result column="product_id" property="productId"/>
+        <result column="product_name" property="productName"/>
         <result column="user_id" property="userId"/>
         <result column="user_name" property="userName"/>
         <result column="rating" property="rating"/>
@@ -47,9 +48,22 @@
     </select>
 
     <insert id="insert" parameterType="com.petmall.entity.Review" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO review (order_id, product_id, user_id, rating, content, images, create_time)
-        VALUES (#{orderId}, #{productId}, #{userId}, #{rating}, #{content}, #{images}, #{createTime})
+        INSERT INTO review (order_id, product_id, user_id, rating, content, images, create_time, status)
+        VALUES (#{orderId}, #{productId}, #{userId}, #{rating}, #{content}, #{images}, #{createTime}, #{status})
     </insert>
+
+    <!-- 同一订单同一商品是否已评价（DB 侧另有唯一索引 uk_order_product 兜底） -->
+    <select id="countByOrderAndProduct" resultType="int">
+        SELECT COUNT(*) FROM review WHERE order_id = #{orderId} AND product_id = #{productId}
+    </select>
+
+    <!-- 评分分布：只统计审核通过的，商品页汇总用 -->
+    <select id="countByRating" resultType="java.util.Map">
+        SELECT rating, COUNT(*) AS cnt
+        FROM review
+        WHERE product_id = #{productId} AND status = '1'
+        GROUP BY rating
+    </select>
 
     <update id="update" parameterType="com.petmall.entity.Review">
         UPDATE review
@@ -66,9 +80,10 @@
     </delete>
     <!-- 新增：管理员分页查所有评价（默认查待审核） -->
     <select id="selectByPage" resultMap="BaseResultMap">
-        SELECT r.*, u.username as user_name
+        SELECT r.*, u.username as user_name, p.name as product_name
         FROM review r
         LEFT JOIN user u ON r.user_id = u.id
+        LEFT JOIN product p ON p.id = r.product_id
         WHERE 1=1
         <if test="status != null">AND r.status = #{status}</if>
         <if test="productId != null">AND r.product_id = #{productId}</if>

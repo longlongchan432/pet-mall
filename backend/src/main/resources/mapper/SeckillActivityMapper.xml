@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.petmall.mapper.SeckillActivityMapper">
+    <resultMap id="BaseResultMap" type="com.petmall.entity.SeckillActivity">
+        <id column="id" property="id"/>
+        <result column="product_id" property="productId"/>
+        <result column="stock" property="stock"/>
+        <result column="start_time" property="startTime"/>
+        <result column="end_time" property="endTime"/>
+        <result column="status" property="status"/>
+        <result column="create_time" property="createTime"/>
+    </resultMap>
+
+    <select id="selectById" resultMap="BaseResultMap">
+        SELECT * FROM seckill_activity WHERE id = #{id}
+    </select>
+
+    <select id="selectActive" resultMap="BaseResultMap">
+        SELECT * FROM seckill_activity WHERE status = 1 AND start_time &lt;= NOW() AND end_time &gt; NOW()
+    </select>
+
+    <insert id="insert" parameterType="com.petmall.entity.SeckillActivity" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO seckill_activity (product_id, stock, start_time, end_time, status, create_time)
+        VALUES (#{productId}, #{stock}, #{startTime}, #{endTime}, #{status}, NOW())
+    </insert>
+
+    <update id="updateStatus">
+        UPDATE seckill_activity SET status = #{status} WHERE id = #{id}
+    </update>
+</mapper>

@@ -1,11 +1,17 @@
 package com.petmall.service;
 
+import com.petmall.common.PageResult;
+import com.petmall.dto.ProductQuery;
 import com.petmall.entity.Product;
 import java.util.List;
 
 public interface ProductService {
     List<Product> getProductList(String name, Long categoryId, Long merchantId, Integer status);
     List<Product> searchProducts(String keyword);
+    /** 公开列表：支持分页、排序与价格区间 */
+    PageResult<Product> getProductPage(ProductQuery query);
+    /** 公开搜索：支持分页、排序与价格区间 */
+    PageResult<Product> searchProductPage(ProductQuery query);
     Product getProductById(Long id);
     boolean addProduct(Product product);
     boolean updateProduct(Product product);

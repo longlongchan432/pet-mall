@@ -4,6 +4,7 @@
     <resultMap id="BaseResultMap" type="com.petmall.entity.Payment">
         <id column="id" property="id"/>
         <result column="payment_no" property="paymentNo"/>
+        <result column="trade_no" property="tradeNo"/>
         <result column="order_id" property="orderId"/>
         <result column="order_no" property="orderNo"/>
         <result column="amount" property="amount"/>
@@ -11,6 +12,7 @@
         <result column="status" property="status"/>
         <result column="create_time" property="createTime"/>
         <result column="pay_time" property="payTime"/>
+        <result column="notify_time" property="notifyTime"/>
     </resultMap>
 
     <select id="selectById" resultMap="BaseResultMap">
@@ -25,16 +27,28 @@
         SELECT * FROM payment WHERE payment_no = #{paymentNo}
     </select>
 
+    <!-- 定时查单兜底：只扫支付宝待支付、且在时间窗内创建的记录 -->
+    <select id="selectPendingAlipay" resultMap="BaseResultMap">
+        SELECT * FROM payment
+        WHERE payment_method = 1 AND status = 0 AND create_time &gt;= #{since}
+        ORDER BY create_time ASC
+        LIMIT #{limit}
+    </select>
+
     <insert id="insert" parameterType="com.petmall.entity.Payment" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO payment (payment_no, order_id, order_no, amount, payment_method, status, create_time, pay_time)
-        VALUES (#{paymentNo}, #{orderId}, #{orderNo}, #{amount}, #{paymentMethod}, #{status}, #{createTime}, #{payTime})
+        INSERT INTO payment (payment_no, trade_no, order_id, order_no, amount, payment_method, status, create_time, pay_time, notify_time)
+        VALUES (#{paymentNo}, #{tradeNo}, #{orderId}, #{orderNo}, #{amount}, #{paymentMethod}, #{status}, #{createTime}, #{payTime}, #{notifyTime})
     </insert>
 
     <update id="update" parameterType="com.petmall.entity.Payment">
         UPDATE payment
         <set>
+            <if test="tradeNo != null">trade_no = #{tradeNo},</if>
+            <if test="paymentMethod != null">payment_method = #{paymentMethod},</if>
+            <if test="amount != null">amount = #{amount},</if>
             <if test="status != null">status = #{status},</if>
-            <if test="payTime != null">pay_time = #{payTime}</if>
+            <if test="payTime != null">pay_time = #{payTime},</if>
+            <if test="notifyTime != null">notify_time = #{notifyTime}</if>
         </set>
         WHERE id = #{id}
     </update>

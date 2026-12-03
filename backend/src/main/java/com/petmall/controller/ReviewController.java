@@ -1,14 +1,20 @@
 package com.petmall.controller;
 
 import com.petmall.common.Result;
+import com.petmall.entity.Order;
+import com.petmall.entity.OrderItem;
 import com.petmall.entity.Review;
+import com.petmall.mapper.OrderItemMapper;
+import com.petmall.mapper.OrderMapper;
 import com.petmall.mapper.ReviewMapper;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -17,6 +23,10 @@ import java.util.Map;
 public class ReviewController {
     @Autowired
     private ReviewMapper reviewMapper;
+    @Autowired
+    private OrderMapper orderMapper;
+    @Autowired
+    private OrderItemMapper orderItemMapper;
 
     // 原有接口全部保留（仅修改addReview）
     @GetMapping("/product/{productId}")
@@ -32,23 +42,80 @@ public class ReviewController {
         return Result.success(reviews); // 现在返回的review包含status字段，用户可查状态
     }
 
-    // 修改addReview：新增评价默认设为待审核（status=0）
+    // 新增评价：必须先校验订单归属与状态，评价默认待审核（status=0）
     @PostMapping("/add")
     public Result<String> addReview(@RequestBody Review review, HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");
-        review.setUserId(userId);
-        review.setCreateTime(new Date());
-        review.setStatus(String.valueOf(0)); // 新增：默认待审核
         if (review.getRating() == null || review.getRating() < 1 || review.getRating() > 5) {
             return Result.error("请选择1-5星评分");
         }
         if (review.getProductId() == null) {
             return Result.error("请选择要评价的商品");
         }
-        if (reviewMapper.insert(review) > 0) {
-            return Result.success("评价提交成功，等待管理员审核"); // 修改提示语
+        if (review.getOrderId() == null) {
+            return Result.error("请指定要评价的订单");
+        }
+        // 只能评价自己已完成订单里真实买过的商品，否则评分没有可信度
+        Order order = orderMapper.selectById(review.getOrderId());
+        if (order == null || !order.getUserId().equals(userId)) {
+            return Result.error("订单不存在或无权限");
+        }
+        if (order.getStatus() == null || order.getStatus() != 3) {
+            return Result.error("订单完成后才能评价");
+        }
+        List<OrderItem> items = orderItemMapper.selectByOrderId(order.getId());
+        boolean bought = items.stream()
+                .anyMatch(it -> review.getProductId().equals(it.getProductId()));
+        if (!bought) {
+            return Result.error("该订单里没有这件商品");
+        }
+        if (reviewMapper.countByOrderAndProduct(order.getId(), review.getProductId()) > 0) {
+            return Result.error("这件商品已经评价过了");
+        }
+        review.setUserId(userId);
+        review.setCreateTime(new Date());
+        review.setStatus("0"); // 待审核：必须显式写入，不能依赖 DB 默认值
+        try {
+            if (reviewMapper.insert(review) > 0) {
+                return Result.success("评价提交成功，等待管理员审核");
+            }
+        } catch (DuplicateKeyException e) {
+            // 并发重复提交时由唯一索引兜底
+            return Result.error("这件商品已经评价过了");
         }
         return Result.error("评价失败");
+    }
+
+    /** 商品评分汇总：平均分、评价总数、各星级条数（只统计审核通过的） */
+    @GetMapping("/summary/{productId}")
+    public Result<Map<String, Object>> getSummary(@PathVariable Long productId) {
+        int[] dist = new int[6];
+        long total = 0;
+        long sum = 0;
+        for (Map<String, Object> row : reviewMapper.countByRating(productId)) {
+            Object ratingObj = row.get("rating");
+            Object cntObj = row.get("cnt");
+            if (!(ratingObj instanceof Number) || !(cntObj instanceof Number)) {
+                continue;
+            }
+            int rating = ((Number) ratingObj).intValue();
+            int cnt = ((Number) cntObj).intValue();
+            if (rating < 1 || rating > 5) {
+                continue;
+            }
+            dist[rating] += cnt;
+            total += cnt;
+            sum += (long) rating * cnt;
+        }
+        Map<String, Object> distMap = new LinkedHashMap<>();
+        for (int i = 5; i >= 1; i--) {
+            distMap.put(String.valueOf(i), dist[i]);
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("total", total);
+        data.put("avgRating", total == 0 ? 0 : Math.round(sum * 10.0 / total) / 10.0);
+        data.put("distribution", distMap);
+        return Result.success(data);
     }
 
     // ---------------------- 新增管理员接口 ----------------------
@@ -57,7 +124,7 @@ public class ReviewController {
      */
     @GetMapping("/admin/list")
     public Result<Map<String, Object>> getAdminReviewList(
-            @RequestParam(defaultValue = "0") Integer status, // 默认查待审核
+            @RequestParam(defaultValue = "0") String status, // 默认查待审核；用字符串精确匹配 varchar 列
             @RequestParam(required = false) Long productId,
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "10") Integer pageSize,
@@ -97,18 +164,36 @@ public class ReviewController {
     }
 
     /**
-     * 管理员拒绝评价（直接删除）
+     * 管理员拒绝评价：标记为已拒绝（status=2），保留记录。
+     *
+     * <p>以前是物理删除，导致「审核拒绝」筛选永远为空、用户在「我的评价」里也看不到被拒，
+     * 且删掉后唯一索引释放，同一订单同一商品还能重新提交。改成标记后这些都能避免。
      */
-    @DeleteMapping("/admin/reject/{id}")
+    @PutMapping("/admin/reject/{id}")
     public Result<String> rejectReview(@PathVariable Long id, HttpServletRequest request) {
         // 权限校验
         Integer userRole = (Integer) request.getAttribute("role");
         if (userRole != 2) {
             return Result.error(403, "无权限操作");
         }
-        if (reviewMapper.delete(id) > 0) {
-            return Result.success("评价已拒绝并删除");
+        if (reviewMapper.updateStatus(id, 2) > 0) {
+            return Result.success("评价已拒绝");
         }
-        return Result.error("拒绝失败");
+        return Result.error("操作失败，评价不存在");
+    }
+
+    /**
+     * 管理员彻底删除评价（仅用于违规内容，不可恢复）。
+     */
+    @DeleteMapping("/admin/remove/{id}")
+    public Result<String> removeReview(@PathVariable Long id, HttpServletRequest request) {
+        Integer userRole = (Integer) request.getAttribute("role");
+        if (userRole != 2) {
+            return Result.error(403, "无权限操作");
+        }
+        if (reviewMapper.delete(id) > 0) {
+            return Result.success("评价已删除");
+        }
+        return Result.error("删除失败，评价不存在");
     }
 }

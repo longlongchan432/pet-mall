@@ -26,26 +26,57 @@
         WHERE p.id = #{id}
     </select>
 
+    <!-- 列表与搜索共用的条件，避免两处 where 各写一份 -->
+    <sql id="listWhere">
+        <if test="name != null and name != ''">
+            AND p.name LIKE CONCAT('%', #{name}, '%')
+        </if>
+        <if test="categoryId != null">
+            AND p.category_id = #{categoryId}
+        </if>
+        <if test="merchantId != null">
+            AND p.merchant_id = #{merchantId}
+        </if>
+        <if test="status != null">
+            AND p.status = #{status}
+        </if>
+        <if test="minPrice != null">
+            AND p.price &gt;= #{minPrice}
+        </if>
+        <if test="maxPrice != null">
+            AND p.price &lt;= #{maxPrice}
+        </if>
+    </sql>
+
+    <!-- offset/size 为空就不加 LIMIT：商家端、后台列表仍拿全量 -->
+    <sql id="listOrderAndPage">
+        <choose>
+            <when test="sort == 'price_asc'">ORDER BY p.price ASC, p.id DESC</when>
+            <when test="sort == 'price_desc'">ORDER BY p.price DESC, p.id DESC</when>
+            <when test="sort == 'sales_desc'">ORDER BY p.sales DESC, p.id DESC</when>
+            <otherwise>ORDER BY p.create_time DESC, p.id DESC</otherwise>
+        </choose>
+        <if test="offset != null and size != null">
+            LIMIT #{offset}, #{size}
+        </if>
+    </sql>
+
     <select id="selectList" resultMap="BaseResultMap">
         SELECT p.*, c.name as category_name, u.username as merchant_name
         FROM product p
         LEFT JOIN category c ON p.category_id = c.id
         LEFT JOIN user u ON p.merchant_id = u.id
         <where>
-            <if test="name != null and name != ''">
-                AND p.name LIKE CONCAT('%', #{name}, '%')
-            </if>
-            <if test="categoryId != null">
-                AND p.category_id = #{categoryId}
-            </if>
-            <if test="merchantId != null">
-                AND p.merchant_id = #{merchantId}
-            </if>
-            <if test="status != null">
-                AND p.status = #{status}
-            </if>
+            <include refid="listWhere"/>
         </where>
-        ORDER BY p.create_time DESC
+        <include refid="listOrderAndPage"/>
+    </select>
+
+    <select id="countList" resultType="long">
+        SELECT COUNT(*) FROM product p
+        <where>
+            <include refid="listWhere"/>
+        </where>
     </select>
 
     <select id="selectByKeyword" resultMap="BaseResultMap">
@@ -53,13 +84,41 @@
         FROM product p
         LEFT JOIN category c ON p.category_id = c.id
         LEFT JOIN user u ON p.merchant_id = u.id
-        WHERE p.status = 1
-          AND (
-            p.name LIKE CONCAT('%', #{keyword}, '%')
-            OR p.description LIKE CONCAT('%', #{keyword}, '%')
-            OR c.name LIKE CONCAT('%', #{keyword}, '%')
-          )
-        ORDER BY p.create_time DESC
+        <where>
+            p.status = 1
+            AND (
+                p.name LIKE CONCAT('%', #{keyword}, '%')
+                OR p.description LIKE CONCAT('%', #{keyword}, '%')
+                OR c.name LIKE CONCAT('%', #{keyword}, '%')
+            )
+            <if test="minPrice != null">
+                AND p.price &gt;= #{minPrice}
+            </if>
+            <if test="maxPrice != null">
+                AND p.price &lt;= #{maxPrice}
+            </if>
+        </where>
+        <include refid="listOrderAndPage"/>
+    </select>
+
+    <select id="countByKeyword" resultType="long">
+        SELECT COUNT(*)
+        FROM product p
+        LEFT JOIN category c ON p.category_id = c.id
+        <where>
+            p.status = 1
+            AND (
+                p.name LIKE CONCAT('%', #{keyword}, '%')
+                OR p.description LIKE CONCAT('%', #{keyword}, '%')
+                OR c.name LIKE CONCAT('%', #{keyword}, '%')
+            )
+            <if test="minPrice != null">
+                AND p.price &gt;= #{minPrice}
+            </if>
+            <if test="maxPrice != null">
+                AND p.price &lt;= #{maxPrice}
+            </if>
+        </where>
     </select>
 
     <insert id="insert" parameterType="com.petmall.entity.Product" useGeneratedKeys="true" keyProperty="id">

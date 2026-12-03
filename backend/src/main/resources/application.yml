@@ -6,6 +6,18 @@ server:
 spring:
   application:
     name: pet-travel-station
+  # 本地私有配置：application-local.yml 已被 .gitignore 忽略，用来放数据库密码这类本机凭据。
+  # optional: 文件不存在时静默跳过，不影响 Docker 部署和 CI。
+  config:
+    import: optional:classpath:application-local.yml
+  # Redis（秒杀 + Redisson）。compose 内用服务名 petmall-redis；
+  # Windows 本机开发用 application-local.yml 或环境变量覆盖为 192.168.100.129:6390
+  redis:
+    host: ${REDIS_HOST:petmall-redis}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:123456}
+    database: ${REDIS_DB:0}
+    timeout: 3s
   servlet:
     multipart:
       # 不配就走 Spring 默认单文件 1MB，而前端提示"不超过2MB"：1~2MB 的图会被直接拒掉
@@ -18,8 +30,10 @@ spring:
     type: com.alibaba.druid.pool.DruidDataSource
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: jdbc:mysql://localhost:3306/pet_mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
-    username: root
-    password: ${MYSQL_ROOT_PASSWORD:your_mysql_password}   # 真实密码只从环境变量注入，不入库（部署见 docker-compose/.env）
+    # 密码三级来源，优先级从高到低：环境变量 DB_PASSWORD → application-local.yml（本机私有，不入库）
+    # → MYSQL_ROOT_PASSWORD（docker-compose 用）→ 占位默认值
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:${MYSQL_ROOT_PASSWORD:your_mysql_password}}
     druid:
       initial-size: 5
       min-idle: 5
@@ -53,10 +67,10 @@ order:
 file:
   storage:
     # sftp = 写 Ubuntu 文件服务器（图片由那边 nginx 直出）；local = 写本机磁盘（无虚拟机的离线回退）
-    type: ${FILE_STORAGE_TYPE:sftp}
+    type: ${FILE_STORAGE_TYPE:local}
   upload:
     # 只有 local 模式读它；WebConfig 启动时转成绝对 file: URI，避免相对路径解析不一致
-    path: ../petmall/upload/
+    path: ./petmall/upload/
   sftp:
     host: ${FILE_SFTP_HOST:localhost}
     port: ${FILE_SFTP_PORT:22}
@@ -67,6 +81,16 @@ file:
     remote-dir: ${FILE_SFTP_DIR:/srv/petmall/upload}
     # 留空 = 不校验主机指纹（仅开发，启动日志会 WARN）；生产用 ssh-keyscan 生成后填这里
     known-hosts: ${FILE_SFTP_KNOWN_HOSTS:}
+
+# 支付宝沙箱（电脑网站支付）。真实凭据只写 application-local.yml 或环境变量，不入库
+alipay:
+  app-id: ${ALIPAY_APP_ID:}
+  gateway: ${ALIPAY_GATEWAY:https://openapi-sandbox.dl.alipaydev.com/gateway.do}
+  # 异步通知必须是公网可达地址（本地开发用内网穿透），且不能带查询参数
+  notify-url: ${ALIPAY_NOTIFY_URL:}
+  return-url: ${ALIPAY_RETURN_URL:http://localhost:8081/order-list}
+  private-key: ${ALIPAY_PRIVATE_KEY:}
+  alipay-public-key: ${ALIPAY_PUBLIC_KEY:}
 
 
 

@@ -13,17 +13,23 @@ public interface ReviewMapper {
     int update(Review review);
     int delete(Long id);
 
+    /** 同一订单同一商品是否已评价（防重复提交） */
+    int countByOrderAndProduct(@Param("orderId") Long orderId, @Param("productId") Long productId);
+
+    /** 某商品的评分分布（只统计审核通过的评价） */
+    List<java.util.Map<String, Object>> countByRating(@Param("productId") Long productId);
+
     // 新增管理员相关方法
-    // 分页查评价（status：0待审核/1通过/2拒绝）
+    // 分页查评价（status：0待审核/1通过/2拒绝）。用 String 精确匹配，避免 varchar 与 int 的隐式转换
     List<Review> selectByPage(
-            @Param("status") Integer status,
+            @Param("status") String status,
             @Param("productId") Long productId,
             @Param("offset") Integer offset,
             @Param("pageSize") Integer pageSize
     );
     // 统计评价总数
     Integer count(
-            @Param("status") Integer status,
+            @Param("status") String status,
             @Param("productId") Long productId
     );
     // 更新评价状态

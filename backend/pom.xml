@@ -81,11 +81,39 @@
             <version>1.2.83</version>
         </dependency>
 
-        <!-- SFTP 上传到文件服务器（mwiede/jsch：纯 Java、零传递依赖，class 版本 Java 8） -->
+        <!-- SFTP 上传到文件服务器 -->
         <dependency>
             <groupId>com.github.mwiede</groupId>
             <artifactId>jsch</artifactId>
             <version>0.2.25</version>
+        </dependency>
+
+        <!-- 支付宝沙箱：电脑网站支付。ALL 包已内置 gson/httpclient，避免额外传递依赖 -->
+        <dependency>
+            <groupId>com.alipay.sdk</groupId>
+            <artifactId>alipay-sdk-java</artifactId>
+            <version>4.39.282.ALL</version>
+        </dependency>
+
+        <!-- 秒杀：Redisson 分布式锁/资格标记/库存原子扣减。
+             Spring Boot 2.7.x 必须用 3.23.x（对应 redisson-spring-data-27），
+             3.24+ 绑定 Spring Data Redis 3.x，启动会 NoClassDefFoundError -->
+        <dependency>
+            <groupId>org.redisson</groupId>
+            <artifactId>redisson-spring-boot-starter</artifactId>
+            <version>3.23.5</version>
+            <exclusions>
+                <!-- 默认拉的是 redisson-spring-data-31（Boot 3.1），本项目是 Boot 2.7，必须换成 -27 -->
+                <exclusion>
+                    <groupId>org.redisson</groupId>
+                    <artifactId>redisson-spring-data-31</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.redisson</groupId>
+            <artifactId>redisson-spring-data-27</artifactId>
+            <version>3.23.5</version>
         </dependency>
 
         <!-- Spring Boot Test -->
