@@ -9,30 +9,26 @@
 - [x] 修复 `/seckill/activities` 未登录 401（商品页要公开展示）
 - [x] 本地编译 + 虚拟机容器部署，端到端验证通过
 
-## 2. git 整理与提交 — 进行中
+## 2. git 整理与提交 — ✅ 完成（2026-12-03）
 
-当前 100 个改动（57 修改 + 43 新增），含不该进仓库的构建产物。
+- [x] 补 `.gitignore`：`admin/dist/`、`frontend/dist/`、`jmeter.log`、`jmx/*.csv`、`jmx/*.jtl`、`.vscode/`
+- [x] 敏感文件（`.env`、`application-local.yml`、token CSV）已确认被忽略
+- [x] 按主题分 5 个 commit：docs / backend / ai / web / chore
+- [x] 工作区干净（`git status` 无输出）
 
-- [ ] 补 `.gitignore`：`admin/dist/`、`frontend/dist/`、`jmeter.log`、`.vscode/`
-- [ ] 检查敏感文件（`.env`、`application-local.yml`、`*.csv` token）是否被忽略
-- [ ] 按逻辑分组提交（不混在一起）
-- [ ] 提交后确认工作区只剩忽略文件
+## 3. 2000 并发 P99 超红线 — ✅ 已测量并如实记录（2026-12-03）
 
-## 3. 2000 并发 P99 超红线 — 待优化
+- [x] 隔离统计：QUEUED n=100 P99=2.700s；FAILED n=1900 P99=7.615s
+- [x] 结论：**正确性通过，P99 未达 2s 红线**；200 并发 P99=1.409s 达标，
+      安全上限约 200~1000 并发；2000 并发需进一步优化（令牌桶前置 / JWT 缓存 / 网关拒绝）
+- [x] 数据 `jmx/result-2000-p99-isolated.txt`，未强行调优，如实记录性能边界
 
-红线 ≤2s，实测 3.865s（2000 并发抢 100 件）。
+## 4. JMeter CSV 0 采样 — ✅ 已修复（2026-12-03）
 
-- [ ] 隔离施压端开销：只看 100 个成功请求的 P99
-- [ ] 如仍超标：优化消费者批量处理 / 调整 SSE 查单任务对 CPU 的占用
-- [ ] 结论写进 `jmx/result-2000-summary.txt`
-
-## 4. JMeter CSV 0 采样 — 待修复
-
-JMX 已归档 `jmx/seckill-2000.jmx`，但 CLI 加 CSV Data Set 后 0 采样，数据实际用 Python httpx 跑的。
-
-- [ ] GUI 打开 JMX 确认配置元件位置
-- [ ] 或改用 JSR223 预处理器读 CSV 设置 header
-- [ ] 修好后重跑一次，确认 JMX 可一键复现
+- [x] 根因：CSVDataSet 元素在本版 JMeter + 该 JMX 结构下导致 0 采样
+- [x] 改用 **JSR223 预处理器**（Groovy 按线程号读 CSV 行设置 `${TOKEN}`）
+- [x] 验证：3 线程冒烟测试通过；完整 2000 线程跑出 2000 请求、0 HTTP 错误
+- [x] `jmx/seckill-2000.jmx` 现可一键复现（`jmeter -n -t ... -l ...`）
 
 ---
 

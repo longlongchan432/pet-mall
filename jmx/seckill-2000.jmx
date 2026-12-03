@@ -6,7 +6,8 @@
       <elementProp name="TestPlan.user_defined_variables" elementType="Arguments">
         <collectionProp name="Arguments.arguments">
           <elementProp name="HOST" elementType="Argument"><stringProp name="Argument.name">HOST</stringProp><stringProp name="Argument.value">192.168.100.129</stringProp></elementProp>
-          <elementProp name="AID" elementType="Argument"><stringProp name="Argument.name">AID</stringProp><stringProp name="Argument.value">19</stringProp></elementProp>
+          <elementProp name="AID" elementType="Argument"><stringProp name="Argument.name">AID</stringProp><stringProp name="Argument.value">23</stringProp></elementProp>
+          <elementProp name="TOKEN_FILE" elementType="Argument"><stringProp name="Argument.name">TOKEN_FILE</stringProp><stringProp name="Argument.value">D:/Dev/Projects/pet-mall/jmx/seckill-2000-users.csv</stringProp></elementProp>
         </collectionProp>
       </elementProp>
     </TestPlan>
@@ -22,18 +23,6 @@
         <boolProp name="ThreadGroup.scheduler">false</boolProp>
       </ThreadGroup>
       <hashTree>
-        <CSVDataSet guiclass="TestBeanGUI" testclass="CSVDataSet" testname="User Tokens" enabled="true">
-          <stringProp name="delimiter">,</stringProp>
-          <stringProp name="file">D:\Dev\Projects\pet-mall\jmx\seckill-2000-users.csv</stringProp>
-          <stringProp name="fileEncoding">UTF-8</stringProp>
-          <boolProp name="ignoreFirstLine">false</boolProp>
-          <boolProp name="quotedData">false</boolProp>
-          <boolProp name="recycle">true</boolProp>
-          <boolProp name="shareMode">shareMode.all</boolProp>
-          <stringProp name="variableNames">UID,TOKEN</stringProp>
-          <boolProp name="stopThread">false</boolProp>
-        </CSVDataSet>
-        <hashTree/>
         <HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="POST /seckill/{id}/buy" enabled="true">
           <elementProp name="HTTPsampler.Arguments" elementType="Arguments"><collectionProp name="Arguments.arguments"/></elementProp>
           <stringProp name="HTTPSampler.domain">${HOST}</stringProp>
@@ -51,6 +40,18 @@
               <elementProp name="" elementType="Header"><stringProp name="Header.name">Content-Type</stringProp><stringProp name="Header.value">application/json</stringProp></elementProp>
             </collectionProp>
           </HeaderManager>
+          <hashTree/>
+          <JSR223PreProcessor guiclass="TestBeanGUI" testclass="JSR223PreProcessor" testname="Read token from CSV" enabled="true">
+            <stringProp name="scriptLanguage">groovy</stringProp>
+            <stringProp name="parameters"></stringProp>
+            <stringProp name="filename"></stringProp>
+            <stringProp name="cacheKey">true</stringProp>
+            <stringProp name="script">def idx = (ctx.getThreadNum() % 2000) + 1
+def line = new File(vars.get('TOKEN_FILE')).readLines()[idx - 1]
+def token = line.split(',')[1]
+vars.put('TOKEN', token)
+vars.put('UID', line.split(',')[0])</stringProp>
+          </JSR223PreProcessor>
           <hashTree/>
         </hashTree>
       </hashTree>
