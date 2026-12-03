@@ -10,10 +10,20 @@ petmall/upload/
 # 依赖与构建产物：本地生成，不入库
 node_modules/
 backend/target/
+admin/dist/
+frontend/dist/
 backend/src/main/resources/storage/
 .idea/
 .graphflow/
 graphflow-out/
+
+# 压测临时产物：token CSV 是测试用 JWT，不入库；JMX 和结果摘要保留供复现
+jmeter.log
+jmx/*.csv
+jmx/*.jtl
+
+# 编辑器
+.vscode/
 
 # Windows 系统文件
 desktop.ini

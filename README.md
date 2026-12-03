@@ -39,10 +39,10 @@
 | 用户认证 | 注册 / 登录 / JWT Token |
 | 商品浏览 | 首页、分类筛选、商品详情、搜索 |
 | 购物车 | 添加商品、修改数量、删除、清空 |
-| 下单购买 | 使用账户余额支付（余额充值→审核→支付下单） |
+| 下单购买 | 两种支付方式：**账户余额**（充值→审核→支付）与 **支付宝沙箱**（电脑网站支付，跳转收银台） |
 | 订单管理 | 订单列表、详情、物流跟踪 |
 | 账户管理 | 个人信息、修改密码、查看余额 |
-| 宠物档案 | 设置宠物类型/品种/年龄/体重，AI 导购据此个性化推荐 |
+| 宠物档案 | 设置宠物名字/类型/品种/年龄/体重，AI 导购据此个性化推荐；同品种多只靠名字区分 |
 | 评价系统 | 对已完成订单进行评价，评价需审核后方可展示 |
 
 ### 商家端（后台管理）
@@ -58,6 +58,7 @@
 |------|------|
 | 充值审核 | 审核用户充值申请（通过/拒绝） |
 | 评价审核 | 审核用户评价（通过/拒绝） |
+| 秒杀运营 | 秒杀活动监控、对账差异、DLQ 死信处理（管理员） |
 | 用户管理 | 查看所有用户列表 |
 | 商家管理 | 查看商家列表 |
 | 商品管理 | 全平台商品查看 |
@@ -114,15 +115,19 @@ mysql -u root -p < sql/petmall.sql
 mysql -u root -p < sql/petmall.sql
 ```
 
-修改后端配置 `backend/src/main/resources/application.yml` 中的 MySQL 连接信息（如需改账号密码）：
+数据库密码**不写进仓库**。`application.yml` 里只有占位符，本机真实密码放在
+`backend/src/main/resources/application-local.yml`（`.gitignore` 已忽略），启动时由
+`spring.config.import` 自动加载；该文件不存在也不会报错，所以容器化部署不受影响。
 
 ```yaml
+# backend/src/main/resources/application-local.yml —— 只在自己机器上存在，别提交
 spring:
   datasource:
-    username: root
-    password: your_mysql_password   # 示例占位，部署前请改为独立强密码，切勿使用弱密码或与账号密码相同
-    url: jdbc:mysql://localhost:3306/pet_mall?useSSL=false&characterEncoding=utf8
+    password: your_mysql_password   # 部署到真实环境请用独立强密码，切勿与账号密码相同
 ```
+
+密码的取值优先级（高 → 低）：环境变量 `DB_PASSWORD` → `application-local.yml` →
+`MYSQL_ROOT_PASSWORD`（`docker-compose.yml` 用）→ 占位默认值。账号同理，可用 `DB_USERNAME` 覆盖。
 
 ### 2. 后端 API
 
@@ -135,22 +140,40 @@ mvn spring-boot:run
 
 默认启动在 `http://localhost:8080`，上下文路径 `/api`。
 
-**上传图片的存储**默认走 Ubuntu 文件服务器（SFTP 写 + 该机 nginx 直出 `/upload/`），所以启动前要给它凭据，否则会**启动即失败**（`SftpImageStore` 启动自检，报错里点名缺哪个变量）：
+**上传图片的存储**有两种实现，默认 `local`（写本机 `petmall/upload/`，后端在 `/api/upload/**` 直出，无需任何凭据）：
 
 ```bash
+FILE_STORAGE_TYPE=local mvn spring-boot:run        # 默认，可不设
+```
+
+要直写 Ubuntu 文件服务器（SFTP 写 + 该机 nginx 直出 `/upload/`）则显式切到 `sftp` 并给凭据，**缺凭据会启动即失败**（`SftpImageStore` 启动自检，报错里点名缺哪个变量）：
+
+```bash
+export FILE_STORAGE_TYPE=sftp
 export FILE_SFTP_USER=petmall
 export FILE_SFTP_KEY=/path/to/petmall_rsa          # 必须是 RSA 私钥，ed25519 在 jsch 上会 Auth fail
 export FILE_SFTP_KNOWN_HOSTS=/path/to/known_hosts  # ssh-keyscan -H <IP> > known_hosts；留空会有中间人 WARN
 mvn spring-boot:run
 ```
 
-没有那台 Ubuntu 时，切回本地目录即可（`file.upload.path`，默认 `../petmall/upload/`）：
+细节与验证记录见 `docs/upload-remote-storage-v1.md`。
 
-```bash
-FILE_STORAGE_TYPE=local mvn spring-boot:run
+**支付宝沙箱（可选）**：不配置也能正常启动，只是「支付宝支付」按钮会返回“支付宝未配置”的提示；余额支付不受影响。真实凭据写进同一个 `application-local.yml`（被 `.gitignore` 忽略）：
+
+```yaml
+alipay:
+  app-id: "2021xxxxxxxxxxxx"                                  # 沙箱控制台 APPID
+  gateway: https://openapi-sandbox.dl.alipaydev.com/gateway.do # 沙箱网关，别改成生产
+  private-key: "MIIEv..."                                      # 应用私钥（PKCS8，控制台可一键复制）
+  alipay-public-key: "MIIBIj..."                               # **支付宝公钥**（不是应用公钥）
+  notify-url: https://<公网域名>/api/pay/alipay/notify         # 异步通知，必须公网可达
+  return-url: http://<浏览器实际访问的商城地址>/order-list      # 同步跳回页面，不能写 localhost：
+                                                              # 容器化后浏览器在用户机器上，localhost 指用户自己电脑
 ```
 
-细节与验证记录见 `docs/upload-remote-storage-v1.md`。
+也可用环境变量 `ALIPAY_APP_ID` / `ALIPAY_PRIVATE_KEY` / `ALIPAY_PUBLIC_KEY` / `ALIPAY_NOTIFY_URL` 覆盖（另支持 `ALIPAY_GATEWAY`、`ALIPAY_RETURN_URL`）。
+
+`notify-url` 是本地联调最容易卡住的地方：支付宝服务器要能访问到你的后端，所以需要内网穿透（cpolar / natapp / frp）把 8080 映射出去；免费域名重启会变，变了改这里并重启后端即可。配置缺失时启动不会报错，避免本地开发被支付凭据挡住。
 
 ### 3. 前端商城
 
@@ -240,12 +263,34 @@ docker compose up -d --build
                                     └→ 状态 2(拒绝)：余额不变
 ```
 
+### 支付宝支付流程（沙箱）
+
+```
+创建订单（status=0 待支付）
+   ↓ 选「支付宝（沙箱）」
+POST /pay/alipay/{orderId}
+   → 预下单：payment 落一条（status=0, method=1），返回自动提交表单
+   ↓ 新窗口跳沙箱收银台，用沙箱买家账号付款
+支付宝异步通知 POST /pay/alipay/notify
+   → 验签 → 校验 app_id → 校验金额 → payIfUnpaid 条件更新
+订单 status=1（待发货），payment status=1（写入 trade_no / notify_time）
+```
+
+兜底与边界：
+
+- 前端轮询 `GET /pay/status/{orderNo}`；本地没收到回调时后端主动 `alipay.trade.query` 补偿；
+- 订单超时取消时调 `alipay.trade.close` 关单，避免“订单已取消但用户还能付”；
+- 订单已支付 / 已取消却收到支付宝付款 → 自动 `alipay.trade.refund` 原路退回，并落 `payment_anomaly` 流水（`GET /pay/anomalies` 可查，管理员可标记处理）；
+- 退款按渠道原路退回：余额退回余额，支付宝调 `alipay.trade.refund`；退款失败抛异常回滚，订单留在「退款中」等重试；
+- **`/order/pay` 只接受 `paymentMethod=4`**，第三方支付方式一律拒绝——否则传一个 `paymentMethod=1` 就能把订单标成已支付而不付钱。
+
 ### 评价审核流
 
 ```
-用户提交评价 → 状态 pending → 管理员审核
-                                    ├→ 状态 passed：前端可见
-                                    └→ 状态 rejected：前端不可见
+用户对已完成订单的评价（同订单同商品仅一次）
+   → status '0' 待审核 → 管理员审核
+                          ├→ '1' 通过：商品页可见
+                          └→ '2' 拒绝：删除，不可见
 ```
 
 ### AI 推荐安全机制
@@ -269,10 +314,20 @@ AI 服务采用三重防编造机制：
 | 后台商品图预览一律 404（`admin/vue.config.js` 缺 `/upload` 代理） | 补 `/upload` 代理指向文件服务器；8 处 `getImageUrl` 原来拼死 `http://localhost:8080/api`，改为相对路径（sftp 模式下后端不再直出 `/upload`，拼后端域名必 404） |
 | **上线回归**：商家端传图失败（返回 nginx 404 页） | `admin/vue.config.js` 的 `/upload` 代理写在了 `/api` 之前——本版 http-proxy-middleware 按路径**包含**匹配，`/api/file/upload` 含 `/upload`，被抢去转发给 nginx。`/api` 提前即可（`frontend/vue.config.js` 同样调整） |
 | 单文件默认 1MB 限制与前端「不超过 2MB」提示不符，且超限返回 401/500 堆栈 | `max-file-size: 5MB` + `resolve-lazily: true`（否则异常转发到 `/error` 被登录拦截器盖成 401）+ `/error` 放行 + `@ExceptionHandler` 返回「图片过大，单张不要超过 5MB」 |
+| **第三方支付可绕过**：`/order/pay` 传 `paymentMethod=1` 直接置为已支付（无扣款） | 加白名单只接受 `4`（余额），支付宝必须走 `/pay/*` + 回调；历史 3 条无 `trade_no` 的假支付记录即为该漏洞产物 |
+| 退款不区分渠道，支付宝订单的钱退进平台余额 | 按 `payment_method` 分流：余额退回余额，支付宝调 `alipay.trade.refund`；无 `trade_no` 的历史脏数据不动钱只改状态 |
+| 同一订单两条支付记录（待支付 + 已支付），退款与关单不知道该认哪条 | `payment` 加 `uk_order_id`；余额支付复用并更新已有记录；付完调 `alipay.trade.close` 关掉待支付单 |
+| 订单不该收款时回调返回 `failure`，支付宝重试 8 次后钱留在第三方 | 回调统一返回 `success`；异常落 `payment_anomaly` 并尝试自动原路退款，失败留 `handled=0` 待人工 |
 
 验证结果：8 个并发请求抢 1 件库存 → 成功 1 / 失败 7，库存未变负；回退订单创建时间 → 订单自动转为已取消且库存回补；`.txt` 与伪装成 `.png` 的文本被拒，真实图片正常上传；真图上传后本地目录不增、远端出现该文件、nginx 取回 md5 一致，6MB 图返回友好提示，远端不可达返回友好提示且不落本地；商家真实链路（带 token 经 `:8083` 代理 `POST /api/file/upload`）返回 200，新旧图片经 `:8081`/`:8083` 代理均为 200 `image/png`。**教训**：验证要照用户真实点击路径跑（上传接口走 dev 代理、图片走组件拼出来的 URL），只 curl 自己改的那条路会漏掉代理抢路和组件硬编码域名这两类回归。
 
-回归测试：`backend/src/test/java/com/petmall/service/impl/OrderServiceImplTest.java`（3 个用例，纯 Mockito 不连库）与 `backend/src/test/java/com/petmall/storage/ImageStoreTest.java`（4 个用例），运行 `cd backend && mvn test`。
+回归测试共 25 条，纯 Mockito 不连库，运行 `cd backend && mvn test`：
+
+| 测试类 | 用例数 | 覆盖 |
+|---|---|---|
+| `OrderServiceImplTest` | 13 | 超卖并发、超时取消互斥、退款金额与渠道（余额 / 支付宝 / 无 trade_no）、一单一条支付记录、第三方支付方式拦截、回调异常与幂等 |
+| `PetProfileServiceImplTest` | 8 | 首只自动为主宠物、设主清旧、无主补位、删主补位、名字归一化 |
+| `ImageStoreTest` | 4 | 后缀白名单与文件头校验 |
 
 ## 目录结构
 
@@ -317,6 +372,7 @@ AI 服务采用三重防编造机制：
 |------|------|----------|
 | `search_products(keyword)` | 按关键词搜索商品 | HTTP 调用后端 |
 | `get_product_detail(product_id)` | 查询商品详情 | HTTP 调用后端 |
+| `get_product_reviews(product_id)` | 商品评价概况（均分/星级分布/最近评价原文），用于 AI 总结口碑 | HTTP 调用后端 |
 | `recommend_hot_products(category_id?)` | 推荐热门商品 | 本地执行 |
 | `recommend_products(product_ids)` | 定稿推荐商品 | 本地校验执行 |
 | `get_my_orders(token, status?)` | 查询用户订单 | HTTP 调用后端 |
@@ -327,8 +383,15 @@ AI 服务采用三重防编造机制：
 | `get_my_pet_profile(token)` | 获取宠物档案 | HTTP 调用后端 |
 | `set_pet_profile(token, ...)` | 保存宠物档案 | HTTP 调用后端 |
 | `delete_pet_profile(token, pet_id)` | 删除宠物档案 | HTTP 调用后端 |
+| `get_coupon_center()` | 领券中心可领取的券 | HTTP 调用后端 |
+| `get_my_coupons()` | 我领取的券及使用状态 | HTTP 调用后端 |
+| `receive_coupon(coupon_id)` | 领取一张券 | HTTP 调用后端 |
+| `list_addresses()` | 我的收货地址 | HTTP 调用后端 |
+| `get_balance()` | 账户余额 | HTTP 调用后端 |
 | `save_memory(fact)` | 记住用户长期偏好/事实（跨会话） | 本地执行 |
 | `forget_memory(keyword?, all?)` | 删除用户长期记忆 | 本地执行 |
+
+> 下单、支付、退款**没有**做成工具：这三个动作涉及扣款与库存，AI 只负责整理商品/数量/地址/可用券并引导用户到订单页操作，避免模型一句话就把钱花掉。
 
 ### AI 导购记忆
 
@@ -338,5 +401,6 @@ AI 导购带两层持久记忆（设计文档：`docs/ai-memory-v1.md`）：
 - **L2 用户长期记忆**：模型在对话中主动调用 `save_memory` 记录跨会话事实（宠物名、过敏、品牌偏好等），每轮自动注入；每用户上限 20 条，支持去重、关键词删除和一键清空（`GET /api/memory/list`、`DELETE /api/memory/clear`，Bearer 商城 token 鉴权）。
 - 宠物类型/品种/年龄/体重等结构化信息仍走 MySQL 宠物档案（L3），不与 L2 重复。
 - 存储采用单文件 JSON（零新依赖），单进程有效；多实例部署时只需把 `memory.py` 存储后端换成 Redis/MySQL，上层接口不变。
+- **Redis 用于 AI 限流与用量统计**：Docker 容器 `petmall-redis` 跑在 `192.168.100.129:6390`（密码见 `ai-service/.env`，配置模板在 `docker/redis/docker-compose.yml`），开启 AOF 与 256MB 上限。每人每日上限 `AI_RATE_LIMIT_DAILY`（默认 50，登录用户 / 未登录 IP 分开计数）；Redis 故障时自动降级放行。管理员在后台「AI 用量」页查看近 7 天对话数与估算 token。L1/L2 记忆仍走本地 JSON，不受影响；若未来改成多实例，再把 `memory.py` 切到 Redis。
 - **会话管理**：一键新建会话、左侧可上下滑动的会话列表（标题自动从会话前三个问题摘要、附时间戳）、切回旧会话、物理删除（二次确认）。新建/切换只隔断 L1 会话上下文，L2/L3 保留。
 
