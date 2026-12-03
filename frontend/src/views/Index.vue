@@ -170,9 +170,12 @@ export default {
     }
   },
   computed: {
-    // 秒杀项在前，静态图在后；后端已按结束时间升序排好
+    // 秒杀 ≥3 件时轮播位全给秒杀商品；不足 3 件才保留静态图兜底。
+    // 后端已按结束时间升序排好，前端直接按返回顺序渲染。
     banners() {
-      return this.seckillBanners.concat(this.staticBanners)
+      return this.seckillBanners.length >= 3
+        ? this.seckillBanners
+        : this.seckillBanners.concat(this.staticBanners)
     }
   },
   mounted() {
