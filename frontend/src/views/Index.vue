@@ -5,7 +5,7 @@
         <div class="container">
           <!-- 轮播图：秒杀活动置顶 + 静态图兜底 -->
           <div class="banner-section">
-            <el-carousel :interval="4000" type="card" height="400px" indicator-position="outside">
+            <el-carousel :interval="4000" height="400px" indicator-position="outside">
               <el-carousel-item v-for="(item, index) in banners" :key="item.key || index">
                 <div class="banner-item" :class="{ 'seckill-banner': item.seckill, 'clickable': item.productId }"
                      :style="{ backgroundImage: `url(${item.image})` }"
