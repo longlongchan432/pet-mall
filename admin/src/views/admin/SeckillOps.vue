@@ -23,10 +23,17 @@
     </el-card>
 
     <el-card style="margin-top:16px">
-      <div slot="header"><span>秒杀活动</span></div>
+      <div slot="header">
+        <span>秒杀活动</span>
+        <el-button style="float:right;padding:3px 10px" size="mini" type="success" @click="openCreate">新建活动</el-button>
+      </div>
       <el-table :data="activities" border size="small" empty-text="暂无活动">
         <el-table-column prop="id" label="ID" width="70" />
-        <el-table-column prop="productId" label="商品ID" width="90" />
+        <el-table-column label="商品" min-width="180">
+          <template slot-scope="s">
+            {{ productName(s.row.productId) }} <span class="muted">#{{ s.row.productId }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="stock" label="活动库存" width="100" />
         <el-table-column label="状态" width="100">
           <template slot-scope="s">
@@ -95,6 +102,35 @@
         </el-table-column>
       </el-table>
     </el-card>
+
+    <!-- 新建秒杀活动 -->
+    <el-dialog title="新建秒杀活动" :visible.sync="createVisible" width="560px" @closed="resetCreateForm">
+      <el-form :model="createForm" label-width="100px" size="small">
+        <el-form-item label="秒杀商品" required>
+          <el-select v-model="createForm.productId" filterable clearable placeholder="输入商品名搜索"
+                     style="width:100%" :loading="loadingProducts">
+            <el-option v-for="p in products" :key="p.id" :label="p.name + ' (¥' + p.price + ')'" :value="p.id" />
+          </el-select>
+          <div class="form-tip">活动库存不能超过该商品的实际库存，否则多出的名额会落库失败并进 DLQ</div>
+        </el-form-item>
+        <el-form-item label="活动库存" required>
+          <el-input-number v-model="createForm.stock" :min="1" :max="createForm.productId ? (productStock(createForm.productId) || 9999) : 9999" style="width:100%" />
+          <div class="form-tip" v-if="createForm.productId">该商品当前库存：{{ productStock(createForm.productId) }}</div>
+        </el-form-item>
+        <el-form-item label="开始时间" required>
+          <el-date-picker v-model="createForm.startTime" type="datetime" placeholder="选择开始时间"
+                          value-format="yyyy-MM-ddTHH:mm:ss.SSSZZ" style="width:100%" />
+        </el-form-item>
+        <el-form-item label="结束时间" required>
+          <el-date-picker v-model="createForm.endTime" type="datetime" placeholder="选择结束时间"
+                          value-format="yyyy-MM-ddTHH:mm:ss.SSSZZ" style="width:100%" />
+        </el-form-item>
+      </el-form>
+      <div slot="footer">
+        <el-button size="small" @click="createVisible = false">取消</el-button>
+        <el-button size="small" type="primary" :loading="creating" @click="submitCreate">创建并初始化</el-button>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -110,7 +146,12 @@ export default {
       activities: [],
       dlqs: [],
       dlqStatus: 0,
-      reconciles: []
+      reconciles: [],
+      products: [],
+      loadingProducts: false,
+      createVisible: false,
+      creating: false,
+      createForm: { productId: null, stock: 1, startTime: '', endTime: '' }
     }
   },
   computed: {
@@ -124,7 +165,7 @@ export default {
       ]
     }
   },
-  mounted () { this.loadAll() },
+  mounted () { this.loadAll(); this.loadProducts() },
   methods: {
     async loadAll () {
       await this.loadMonitor()
@@ -151,6 +192,65 @@ export default {
     async loadReconcile () {
       const r = await api.get('/seckill/admin/reconcile/list?status=0')
       if (r.code === 200) this.reconciles = r.data || []
+    },
+    async loadProducts () {
+      this.loadingProducts = true
+      try {
+        // 一次拉全量（商品约 167 个，下拉框 filterable 足够用）
+        const r = await api.get('/product/public/list?page=1&size=1000')
+        if (r.code === 200) this.products = (r.data && r.data.list) || []
+      } catch (e) { this.$message.error('商品列表加载失败') } finally { this.loadingProducts = false }
+    },
+    productName (id) {
+      const p = this.products.find(x => x.id === id)
+      return p ? p.name : '未知商品'
+    },
+    productStock (id) {
+      const p = this.products.find(x => x.id === id)
+      return p ? p.stock : 0
+    },
+    openCreate () {
+      // 默认从现在开始、2 小时后结束，减少填写
+      const now = new Date()
+      const end = new Date(now.getTime() + 2 * 60 * 60 * 1000)
+      const pad = n => String(n).padStart(2, '0')
+      const iso = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+        'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + '.000' +
+        (d.getTimezoneOffset() === 0 ? 'Z' : (d.getTimezoneOffset() < 0 ? '+' : '-') +
+          pad(Math.floor(Math.abs(d.getTimezoneOffset()) / 60)) + ':' + pad(Math.abs(d.getTimezoneOffset()) % 60))
+      this.createForm = { productId: null, stock: 1, startTime: iso(now), endTime: iso(end) }
+      this.createVisible = true
+    },
+    resetCreateForm () {
+      this.createForm = { productId: null, stock: 1, startTime: '', endTime: '' }
+    },
+    async submitCreate () {
+      const f = this.createForm
+      if (!f.productId) { this.$message.warning('请选择商品'); return }
+      if (!f.stock || f.stock < 1) { this.$message.warning('活动库存至少 1 件'); return }
+      if (!f.startTime || !f.endTime) { this.$message.warning('请选择起止时间'); return }
+      if (new Date(f.endTime) <= new Date(f.startTime)) { this.$message.warning('结束时间必须晚于开始时间'); return }
+      const realStock = this.productStock(f.productId)
+      if (realStock && f.stock > realStock) {
+        this.$message.warning('活动库存 ' + f.stock + ' 超过商品实际库存 ' + realStock)
+        return
+      }
+      this.creating = true
+      try {
+        const created = await api.post('/seckill/admin/create', {
+          productId: f.productId, stock: f.stock, startTime: f.startTime, endTime: f.endTime
+        })
+        if (created.code === 200) {
+          const aid = created.data && created.data.id
+          // 创建后立刻初始化 Redis 名额，否则前端抢购会因库存 key 不存在而失败
+          if (aid) await api.post('/seckill/admin/' + aid + '/init')
+          this.$message.success('活动创建并初始化成功')
+          this.createVisible = false
+          await this.loadAll()
+        } else {
+          this.$message.error(created.message || '创建失败')
+        }
+      } catch (e) { this.$message.error('创建失败，请检查时间格式') } finally { this.creating = false }
     },
     async runReconcile () {
       try {
@@ -188,4 +288,6 @@ export default {
 .metric-value { font-size: 24px; font-weight: bold; margin-top: 6px; }
 .danger { color: #f56c6c; }
 .hint { margin-left: 12px; font-size: 12px; color: #909399; }
+.muted { color: #909399; font-size: 12px; }
+.form-tip { font-size: 12px; color: #909399; line-height: 1.5; margin-top: 4px; }
 </style>
