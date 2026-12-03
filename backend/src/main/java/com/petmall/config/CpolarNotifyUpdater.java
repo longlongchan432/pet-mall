@@ -68,7 +68,7 @@ public class CpolarNotifyUpdater {
         }
         try {
             // 日志通常几百 KB，全读即可（每 30 秒一次，开销可忽略）。
-            // 不能只读尾部：NewTunnel 只在 cpolar 启动/重连时写一次，之后全是访问日志，
+            // 不能只读尾部：NewTunnel 只在 cpolar 启动/重连时写一次，之后全是访问日志
             // 截尾部会把域名行截掉（这个坑实测踩过）。
             byte[] all = Files.readAllBytes(p);
             String content = new String(all, StandardCharsets.UTF_8);
