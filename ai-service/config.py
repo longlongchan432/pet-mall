@@ -26,3 +26,14 @@ MEMORY_FILE = os.environ.get("MEMORY_FILE", str(Path(__file__).parent / "data" /
 MAX_FACTS = 20          # 单个用户长期记忆条数上限，超出丢最旧
 MAX_SESSIONS = 200      # 保留的会话上限，超出丢最旧
 SESSION_TITLE_LEN = 16  # 会话标题长度上限（从前三个用户问题摘要提取），超出截断
+
+# Redis：部署在 192.168.100.129 虚拟机的 Docker 容器（见 docker/redis/docker-compose.yml）
+# 当前仅用于后续「AI 对话限流 / 用量统计」，L1/L2 记忆仍走本地 JSON，不改动存储后端。
+REDIS_HOST = os.environ.get("REDIS_HOST", "")
+REDIS_PORT = int(os.environ.get("REDIS_PORT", "6379"))
+REDIS_PASSWORD = os.environ.get("REDIS_PASSWORD", "")
+REDIS_DB = int(os.environ.get("REDIS_DB", "0"))
+REDIS_PREFIX = os.environ.get("REDIS_PREFIX", "petmall:ai:")
+
+# 每个身份（登录用户 / 未登录 IP）每天允许的对话轮数
+AI_RATE_LIMIT_DAILY = int(os.environ.get("AI_RATE_LIMIT_DAILY", "50"))

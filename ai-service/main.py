@@ -2,6 +2,7 @@
 
 接口：
   GET    /health              健康检查
+  GET    /api/usage            AI 用量统计（管理员）
   POST   /api/chat/stream     SSE 流式对话（body: {session_id, message, token?}）
   GET    /api/chat/history    回放某会话历史（过滤内部附注）
   GET    /api/memory/list     当前用户长期记忆
@@ -11,9 +12,10 @@
 """
 import asyncio
 import json
+import re
 import uuid
 
-from fastapi import FastAPI, Header
+from fastapi import FastAPI, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -21,8 +23,9 @@ from sse_starlette.sse import EventSourceResponse
 
 import config
 import memory
+import ratelimit
 from agent import run_agent
-from mall_tools import resolve_user_id
+from mall_tools import fetch_order, fetch_product_card, resolve_user_id, resolve_user_role
 
 app = FastAPI(title="宠旅驿站 AI 导购服务")
 
@@ -45,8 +48,32 @@ async def health():
     return {"status": "ok", "model": config.LLM_MODEL}
 
 
+@app.get("/api/usage")
+async def usage_stats(days: int = 1, authorization: str = Header(default=None)):
+    """管理员看板：最近 N 天 AI 用量（按身份聚合）。"""
+    token = (authorization or "").removeprefix("Bearer ").strip()
+    if not token or await resolve_user_role(token) != 2:
+        return {"code": 403, "message": "无权限访问"}
+    days = max(1, min(days, 7))
+    return {
+        "code": 200,
+        "data": {
+            "dailyLimit": config.AI_RATE_LIMIT_DAILY,
+            "rows": ratelimit.today_usage(days),
+        },
+    }
+
+
+def _client_ip(request: Request):
+    """前端经 /ai 代理访问，真实 IP 在 X-Forwarded-For。"""
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else ""
+
+
 @app.post("/api/chat/stream")
-async def chat_stream(req: ChatRequest):
+async def chat_stream(req: ChatRequest, request: Request):
     if not config.DEEPSEEK_API_KEY:
         return EventSourceResponse(
             _error_stream("AI 服务未配置 DEEPSEEK_API_KEY，请在 ai-service/.env 中填写后重启。")
@@ -64,12 +91,25 @@ async def chat_stream(req: ChatRequest):
             user_id = None
     facts = memory.get_facts(user_id) if user_id else []
 
+    # 每日对话限流：按登录用户或 IP 计数；Redis 故障会在 ratelimit 内部降级放行
+    client_ip = _client_ip(request)
+    allowed, used, limit = ratelimit.check_and_incr(user_id, client_ip)
+    if not allowed:
+        msg = (
+            f"今天的 AI 对话次数已用完（{used}/{limit}）。"
+            "这是为了避免公开环境被刷爆、保护模型额度；明天 0 点自动恢复，"
+            "您也可以登录后再试（登录用户与未登录访客分开计算）。"
+        )
+        return EventSourceResponse(_error_stream(msg))
+
     async def event_generator():
         # 先告诉前端会话 ID（首次对话时新生成的）
         yield {"event": "session", "data": session_id}
 
         answer_parts = []
         locked = None  # 本轮定稿商品（最后一次 recommend_products 的结果）
+        tool_trace = {}  # seq -> 工具事件（running 被 ok/error 覆盖），随回答一起落盘
+        draft = None  # 本轮订单草稿，落盘后刷新页面卡片还在
         try:
             async for kind, payload in run_agent(req.message, history, req.token or None, facts, user_id):
                 if kind == "token":
@@ -78,18 +118,23 @@ async def chat_stream(req: ChatRequest):
                 elif kind == "products":
                     locked = payload
                     yield {"event": "products", "data": json.dumps(payload, ensure_ascii=False)}
+                elif kind == "thinking":
+                    # 思维链增量：只喂给前端展示，不进历史、不参与回答
+                    yield {"event": "thinking", "data": payload}
+                elif kind == "order_draft":
+                    # 待确认订单：前端渲染确认卡片，用户点确认后才由前端调 /order/create
+                    draft = payload
+                    yield {"event": "order_draft", "data": json.dumps(payload, ensure_ascii=False)}
                 elif kind == "tool":
-                    label = {
-                        "search_products": "正在搜索商品",
-                        "get_product_detail": "正在查询商品详情",
-                        "recommend_hot_products": "正在获取热门推荐",
-                        "recommend_products": "正在为您精选商品",
-                        "get_my_orders": "正在查询订单",
-                        "get_order_detail": "正在查询订单详情",
-                        "save_memory": "正在记住这条信息",
-                        "forget_memory": "正在忘记",
-                    }.get(payload, "正在思考")
-                    yield {"event": "tool", "data": label}
+                    # 结构化工具事件 {seq,name,label,args,status,summary}，前端按 seq 原地更新
+                    if isinstance(payload, dict):
+                        tool_trace[payload.get("seq")] = payload
+                    yield {
+                        "event": "tool",
+                        "data": json.dumps(payload, ensure_ascii=False)
+                        if isinstance(payload, dict)
+                        else json.dumps({"label": str(payload), "status": "running"}, ensure_ascii=False),
+                    }
                 elif kind == "memory":
                     yield {"event": "memory", "data": payload}
         except asyncio.CancelledError:
@@ -101,7 +146,15 @@ async def chat_stream(req: ChatRequest):
         answer = "".join(answer_parts)
         # 写入多轮记忆，保留最近 MAX_HISTORY 条
         history.append({"role": "user", "content": req.message})
-        history.append({"role": "assistant", "content": answer})
+        # products/tools 只给前端回放用：模型侧 _user_from_history 只取 role+content，
+        # 所以这两项不会污染上下文；没有它们刷新页面就只剩一段光秃秃的正文
+        history.append({
+            "role": "assistant",
+            "content": answer,
+            "products": locked or [],
+            "tools": [tool_trace[k] for k in sorted(k for k in tool_trace if k is not None)],
+            "draft": draft,  # 订单草稿：刷新后卡片还在，用户能接着确认
+        })
         # 定稿商品以独立 system 附注写入历史（不拼进 assistant 文本，避免被模型复读）：
         # 用户说"第一款/第二款"时模型能对上真实 ID；该消息绝不发给前端
         if locked:
@@ -118,6 +171,8 @@ async def chat_stream(req: ChatRequest):
                 ),
             })
         memory.save_session(session_id, user_id, history)
+        # 用量统计：token 为估算值（DeepSeek 不回传 usage），只作趋势参考
+        ratelimit.record_tokens(user_id, client_ip, req.message, answer, len(tool_trace))
         yield {"event": "done", "data": ""}
 
     return EventSourceResponse(event_generator())
@@ -125,9 +180,117 @@ async def chat_stream(req: ChatRequest):
 
 @app.get("/api/chat/history")
 async def chat_history(session_id: str = ""):
-    """回放某会话的可见对话（剔除内部附注 system 消息）。"""
-    msgs = [m for m in memory.get_history(session_id) if m.get("role") != "system"]
-    return {"code": 200, "data": [{"role": m.get("role"), "content": m.get("content")} for m in msgs]}
+    """回放某会话的可见对话（剔除内部附注 system 消息）。
+
+    顺带把商品卡片和工具轨迹一起返回 —— 只回正文的话，刷新页面卡片就没了。
+    早期会话没存这两项，这里按内部附注里的商品 ID 回商城补一次，补完写回记忆，只补一次。
+    """
+    raw = memory.get_history(session_id)
+    if await _enrich_legacy_messages(raw):
+        memory.save_session(session_id, memory.get_session_user(session_id), raw)
+    return {"code": 200, "data": [
+        {
+            "role": m.get("role"),
+            "content": m.get("content"),
+            "products": m.get("products") or [],
+            "tools": m.get("tools") or [],
+            "draft": m.get("draft"),
+            "order": m.get("order"),
+        }
+        for m in raw if m.get("role") != "system"
+    ]}
+
+
+# 内部附注里的定稿商品：「…按顺序为 ID33 狗狗玩具耐咬磨牙球 ¥17.8 库存99；ID107 …」
+_NOTE_ITEM_RE = re.compile(r"ID(\d+)\s+(\S+)\s+¥([\d.]+)")
+
+
+async def _enrich_legacy_messages(msgs: list) -> bool:
+    """给没有 products 字段的老 assistant 消息补卡片数据；有改动返回 True。"""
+    changed = False
+    for i, m in enumerate(msgs):
+        if m.get("role") != "assistant" or m.get("products"):
+            continue
+        nxt = msgs[i + 1] if i + 1 < len(msgs) else {}
+        note = nxt.get("content") or ""
+        if nxt.get("role") != "system" or "定稿推荐商品" not in note:
+            continue
+        cards = []
+        for pid, _name, _price in _NOTE_ITEM_RE.findall(note):
+            card = await fetch_product_card(pid)
+            if card:
+                cards.append(card)
+        if cards:
+            m["products"] = cards[:6]
+            changed = True
+    return changed
+
+
+class OrderRecordRequest(BaseModel):
+    session_id: str
+    order_id: int
+    token: str = ""
+
+
+class DraftDiscardRequest(BaseModel):
+    session_id: str
+    token: str = ""
+
+
+async def _check_session_owner(session_id: str, token: str):
+    """校验 token 对应用户是否拥有该会话，返回 (user_id, 错误响应)。"""
+    if not token:
+        return None, {"code": 401, "message": "未登录或 token 无效"}
+    try:
+        user_id = await resolve_user_id(token)
+    except Exception:
+        user_id = None
+    if not user_id:
+        return None, {"code": 401, "message": "未登录或 token 无效"}
+    if memory.get_session_user(session_id) != str(user_id):
+        return None, {"code": 403, "message": "无权修改该会话"}
+    return user_id, None
+
+
+@app.post("/api/chat/record-order")
+async def record_order(req: OrderRecordRequest):
+    """前端下单成功后回写订单，挂到产生草稿的那条消息上。
+
+    订单信息不信前端传值，一律用 token 从 /order/{id} 重新取（后端会校验归属），
+    这样刷新后卡片显示的是「已下单」以及真实订单号。
+    """
+    user_id, err = await _check_session_owner(req.session_id, req.token)
+    if err:
+        return err
+    order = await fetch_order(req.token, req.order_id)
+    if not order:
+        return {"code": 404, "message": "订单不存在或不属于当前用户"}
+    msgs = memory.get_history(req.session_id)
+    target = next((m for m in reversed(msgs)
+                   if m.get("role") == "assistant" and m.get("draft") and not m.get("order")), None)
+    if target is None:
+        target = next((m for m in reversed(msgs) if m.get("role") == "assistant"), None)
+    if target is None:
+        return {"code": 404, "message": "会话里没有可挂载的消息"}
+    target["order"] = order
+    memory.save_session(req.session_id, user_id, msgs)
+    return {"code": 200, "message": "已记录", "data": order}
+
+
+@app.post("/api/chat/discard-draft")
+async def discard_draft(req: DraftDiscardRequest):
+    """用户点了卡片上的「取消」：把草稿从历史里摘掉，刷新后不再出现。"""
+    user_id, err = await _check_session_owner(req.session_id, req.token)
+    if err:
+        return err
+    msgs = memory.get_history(req.session_id)
+    target = next((m for m in reversed(msgs)
+                   if m.get("role") == "assistant" and m.get("draft") and not m.get("order")), None)
+    if target is None:
+        return {"code": 200, "message": "没有待取消的草稿"}
+    target["draft"] = None
+    memory.save_session(req.session_id, user_id, msgs)
+    return {"code": 200, "message": "已取消草稿"}
 
 
 @app.get("/api/sessions")

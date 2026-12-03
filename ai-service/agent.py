@@ -18,6 +18,8 @@ import memory
 _ID_RE = re.compile(r"\bid\s*[:：]?\s*(\d+)", re.IGNORECASE)
 # 模型复读内部附注时，从标记处整段切掉
 _LEAK_RE = re.compile(r"\n*\s*[【\[\(（]?\s*(?:内部|系统)附注")
+# 流式输出时无法回头删字，留这么多字符的回退窗口，标记跨 chunk 也不会漏给用户
+_LEAK_HOLD = 12
 _MAX_CARDS = 6
 
 SYSTEM_PROMPT = """你是「宠旅驿站」的 AI 导购助手，服务一个卖宠物用品（含宠物旅行相关商品）的电商平台。
@@ -29,8 +31,9 @@ SYSTEM_PROMPT = """你是「宠旅驿站」的 AI 导购助手，服务一个卖
 4. 严禁编造：绝不虚构商品名、价格、库存、销量或商品ID，也不能把一个ID说成另一个商品。若查到的商品很少（哪怕只有1款）或完全没有，就如实推荐仅有的几款，或直接告诉用户"目前商城这类商品较少/暂无相关商品"，绝不能凑数编造。
 
 个性化推荐：
-5. 推荐商品前应先调用 get_my_pet_profile 查看用户宠物档案。如果有档案，推荐时应结合宠物类型（猫/狗/鸟等）、品种、年龄、体重等因素。例如：幼犬选幼犬粮，老年猫选老年猫粮，小型犬选小型犬粮等。
-6. 如果用户从未设置宠物档案，你可以主动询问用户养了什么宠物、什么品种、多大，然后调用 set_pet_profile 保存（用户提供信息时调用）；如果用户没有宠物或不想提供，继续正常推荐即可。
+5. 推荐商品前应先调用 get_my_pet_profile 查看用户宠物档案。如果有档案，推荐时应结合宠物名字、类型（猫/狗/鸟等）、品种、年龄、体重等因素。例如：幼犬选幼犬粮，老年猫选老年猫粮，小型犬选小型犬粮等。用户有多只宠物时，用名字区分是谁用的（例如「豆豆吃这个，球球吃那个」），不要说成同一只。
+6. 如果用户从未设置宠物档案，你可以主动询问：养了什么宠物、**叫什么名字**、什么品种、多大，然后调用 set_pet_profile 保存。同一品种养了多只（两只金毛、三只布偶）时，必须一只一条档案，并且每条都带不同的名字，否则档案会混淆。用户没有宠物或不想提供，继续正常推荐即可。若保存时返回「已有一只叫「豆豆」的宠物」，说明重名了，请用户换一个称呼再建，不要自己另编一个名字。
+   （注意：修改已有档案如“把豆豆改名叫毛毛”“豆豆现在 30 斤了”，不要调用 set_pet_profile——它只会新增，会多出一条重复档案。用一句话告诉用户去「我的 → 宠物档案」点「编辑」修改即可。）
 
 购物车：
 7. 推荐商品后用户说「加入购物车/放进购物车/买这个」时，调用 add_to_cart(product_id, quantity)。商品ID从已锁定的商品或已查询到的商品中获取。
@@ -47,8 +50,26 @@ SYSTEM_PROMPT = """你是「宠旅驿站」的 AI 导购助手，服务一个卖
 13. 与宠物用品、购物、订单无关的问题，礼貌说明你只负责导购。
 
 长期记忆：
-14. 当用户透露值得长期记住的信息（称呼、宠物名字、过敏源、口味/品牌偏好、预算习惯、常用城市等）时，调用 save_memory 记下；只记长期有效的事实，一次性的需求（如“今天想看猫砂”）不要记。宠物的类型/品种/年龄/体重是结构化信息，用 set_pet_profile，不要重复记到 save_memory。
-15. 用户说“忘掉/别记着某条信息”时调用 forget_memory 按关键词删除；“全部忘掉/清空记忆”用 all=true。对话开头若提供了【用户长期记忆】，直接自然地运用，不要逐条复述，也不要提“记忆”这件事。"""
+14. 当用户透露值得长期记住的信息（称呼、过敏源、口味/品牌偏好、预算习惯、常用城市等）时，调用 save_memory 记下；只记长期有效的事实，一次性的需求（如“今天想看猫砂”）不要记。宠物的名字/类型/品种/年龄/体重属于结构化信息，用 set_pet_profile 存，不要重复记到 save_memory。
+15. 用户说“忘掉/别记着某条信息”时调用 forget_memory 按关键词删除；“全部忘掉/清空记忆”用 all=true。对话开头若提供了【用户长期记忆】，直接自然地运用，不要逐条复述，也不要提“记忆”这件事。
+
+优惠券 / 收货地址 / 余额：
+16. 用户问有什么优惠、怎么买更划算、有没有券可领 → 调 get_coupon_center 看可领取的券，再按需调 get_my_coupons 看已领的。券的门槛和面额只能照工具返回的 rule 原样说，绝不自己计算或猜测。
+17. 用户明确说要领某张券 → 调 receive_coupon，coupon_id 用 get_coupon_center 返回的 couponId（不是我的券ID）；领到后如实说明门槛，工具没给有效期就不要编。
+18. 用户问收货地址 → list_addresses；问余额够不够 → get_balance。未登录时工具会报错，照错误提示引导登录，不要假装查到了数据。
+19. 用户明确要买、要下单时（如“帮我买两件猫砂”“这个给我下单”）：先确定买哪些商品、各几件（商品ID必须来自本轮真实查询结果，没查过就先 search_products 查），然后**直接调用 create_order_draft 生成草稿**。不要用文字反问“要不要我生成订单”——确认动作由卡片上的「确认下单」按钮完成；文字里只需说明草稿内容。
+20. 草稿阶段只能说「这是一份待确认的订单」，复述商品、数量、金额；绝不能声称已下单、已付款、已发货或已退款。用户点确认后页面才会真正创建订单，并直接给出「查看订单」入口。
+21. 支付在订单页完成：提示用户去订单页选券并支付（余额支付需要输入密码）。
+
+评价总结（用户只要提到「评价 / 口碑 / 好评差评 / 用起来怎么样 / 值不值得买」，就必须走这条，不允许用销量、商品描述或常识代替）：
+22. 先确定是哪件商品：本轮已查到就直接用它的 id；没查到就先 search_products。同类有多款时，对最匹配的那款调 get_product_reviews（必要时可各查一次）。
+23. 拿到结果后按这个结构归纳：
+    - 第一句给结论：平均分 + 共几条评价；
+    - 再分「好评集中在」「不满集中在」「适合谁」三点，每条一句话，加起来不超过 5 行；
+    - 只能基于工具返回的评价原文，不得补充没出现过的优点或缺点；
+    - 评价少于 3 条时明确说「样本较少，仅供参考」；total 为 0 才说暂无评价，并可推荐同类热销款；
+    - 不要逐条复述用户昵称和时间，做归纳而不是罗列。
+24. 绝不能用「销量低所以没有口碑」「描述里写着 XX 所以好评多」这类推断代替真实评价——没调用 get_product_reviews 就不要对评价下任何结论。"""
 
 
 def _user_from_history(history: list) -> list:
@@ -113,14 +134,191 @@ def _lock_recommendations(ids, pool: list) -> str:
     )
 
 
+# 工具中文名：SSE 只传结构化 payload，展示文案统一由这里出，避免前后端各写一份
+_TOOL_LABELS = {
+    "search_products": "搜索商品",
+    "get_product_detail": "查询商品详情",
+    "get_product_reviews": "查看商品评价",
+    "recommend_hot_products": "获取热门推荐",
+    "recommend_products": "精选并定稿商品",
+    "get_my_orders": "查询我的订单",
+    "get_order_detail": "查询订单详情",
+    "add_to_cart": "加入购物车",
+    "get_cart": "查看购物车",
+    "delete_cart_item": "删除购物车商品",
+    "create_order_draft": "生成订单草稿",
+    "get_coupon_center": "查看领券中心",
+    "get_my_coupons": "查看我的优惠券",
+    "receive_coupon": "领取优惠券",
+    "list_addresses": "查询收货地址",
+    "get_balance": "查询账户余额",
+    "get_my_pet_profile": "读取宠物档案",
+    "set_pet_profile": "保存宠物档案",
+    "delete_pet_profile": "删除宠物档案",
+    "save_memory": "记住偏好",
+    "forget_memory": "遗忘记忆",
+}
+
+
+def _summarize_args(args: dict) -> str:
+    """把工具入参压成一行给前端看；token 太敏感且没意义，直接跳过。"""
+    parts = []
+    for k, v in (args or {}).items():
+        if k == "token":
+            continue
+        s = str(v)
+        if len(s) > 24:
+            s = s[:24] + "…"
+        parts.append(f"{k}={s}")
+    return "，".join(parts)[:80]
+
+
+def _summarize_result(result) -> str:
+    """工具结果的短摘要（前端展示用，不影响喂回模型的完整 JSON）。"""
+    if not isinstance(result, dict):
+        return ""
+    if result.get("error"):
+        return str(result["error"])[:60]
+    if result.get("balance") is not None:
+        return f"余额 ¥{result['balance']}"
+    for key, unit in (("products", "件商品"), ("orders", "笔订单"), ("items", "项"),
+                      ("coupons", "张券"), ("addresses", "个地址"), ("reviews", "条评价")):
+        if isinstance(result.get(key), list):
+            return f"{len(result[key])} {unit}"
+    if result.get("success"):
+        return str(result.get("message") or "成功")[:60]
+    if result.get("message"):
+        return str(result["message"])[:60]
+    if result.get("count") is not None:
+        return f"{result['count']} 条结果"
+    return ""
+
+
+def _tool_event(name: str, args: dict, status: str, summary: str, seq: int) -> dict:
+    """工具调用事件：同一 seq 先 running 后 ok/error，前端按 seq 原地更新。"""
+    return {
+        "seq": seq,
+        "name": name,
+        "label": _TOOL_LABELS.get(name, name),
+        "args": _summarize_args(args),
+        "status": status,
+        "summary": summary,
+    }
+
+
+def _merge_tool_calls(acc: dict, deltas) -> None:
+    """把流式 tool_calls 分片拼成完整调用（name 一次给全，arguments 逐字拼）。"""
+    for d in deltas:
+        idx = getattr(d, "index", 0) or 0
+        cur = acc.setdefault(
+            idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}}
+        )
+        if getattr(d, "id", None):
+            cur["id"] = d.id
+        fn = getattr(d, "function", None)
+        if fn is None:
+            continue
+        if getattr(fn, "name", None):
+            cur["function"]["name"] = fn.name
+        if getattr(fn, "arguments", None):
+            cur["function"]["arguments"] += fn.arguments
+
+
+async def _build_order_draft(args: dict, tools: dict, pool: list) -> tuple:
+    """把模型要买的东西变成本轮真实结果构成的订单草稿。
+
+    只生成草稿：真正创建订单由前端在用户点「确认下单」后调 /order/create，
+    模型无法凭一句话把钱花掉。返回 (喂回模型的 JSON 字符串, 草稿 dict|None)。
+    """
+    by_id = {p.get("id"): p for p in pool if isinstance(p, dict)}
+    items, rejected = [], []
+    for raw in args.get("items") or []:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            pid = int(raw.get("product_id"))
+            qty = int(raw.get("quantity") or 1)
+        except (TypeError, ValueError):
+            continue
+        qty = max(1, min(qty, 99))
+        p = by_id.get(pid)
+        if not p:  # 不在本轮真实结果里：拒绝，防止模型编个 ID 就下单
+            rejected.append(pid)
+            continue
+        stock = p.get("stock")
+        if isinstance(stock, int):
+            if stock <= 0:
+                rejected.append(pid)
+                continue
+            qty = min(qty, stock)
+        price = float(p.get("price") or 0)
+        items.append({
+            "productId": pid,
+            "name": p.get("name"),
+            "image": p.get("image"),
+            "price": price,
+            "quantity": qty,
+            "subtotal": round(price * qty, 2),
+        })
+
+    if not items:
+        return json.dumps({
+            "error": "没有可下单的商品：product_id 必须来自本轮真实查询结果且有库存。"
+                     "如果用户要买的东西还没查过，先用 search_products 查一遍再下单。",
+            "rejected": rejected,
+        }, ensure_ascii=False), None
+
+    draft = {
+        "items": items,
+        "goodsAmount": round(sum(i["subtotal"] for i in items), 2),
+        "address": None,
+        "coupon": None,
+    }
+
+    # 收货地址：优先模型指定的 address_id，其次默认地址，再退到第一条
+    try:
+        addrs = (await tools["list_addresses"]()).get("addresses") or []
+        if addrs:
+            want = args.get("address_id")
+            chosen = None
+            if want is not None:
+                chosen = next((a for a in addrs if a.get("id") == int(want)), None)
+            draft["address"] = chosen or next((a for a in addrs if a.get("isDefault")), None) or addrs[0]
+    except Exception as e:
+        draft["addressError"] = str(e)[:60]
+
+    # 券只做提示：真正的抵扣发生在支付时（payOrder 的 couponUserId），下单金额不含折扣
+    try:
+        cid = args.get("coupon_id")
+        if cid is not None:
+            mine = (await tools["get_my_coupons"]()).get("coupons") or []
+            draft["coupon"] = next((c for c in mine if c.get("myCouponId") == int(cid)), None)
+    except Exception:
+        pass
+
+    note = ("订单草稿已展示给用户确认（用户点「确认下单」才会真正创建订单，创建后还要去订单页支付）。"
+            "请简要复述商品和金额，请用户确认；绝不能说已下单、已付款。")
+    if rejected:
+        note += " 有商品因不在查询结果或无库存被剔除，请如实告知用户。"
+    return json.dumps({
+        "draft_shown": True,
+        "goods_amount": draft["goodsAmount"],
+        "items": [{"name": i["name"], "quantity": i["quantity"]} for i in items],
+        "rejected": rejected,
+        "note": note,
+    }, ensure_ascii=False), draft
+
+
 async def run_agent(user_message: str, history: list, token: str = None,
                     facts: list = None, user_id=None):
-    """执行一次完整的 Agent 推理。
+    """执行一次完整的 Agent 推理（每轮都走 stream=True 真流式）。
 
     yield 的事件：
-      ("token", 文本增量)    —— 最终回答
-      ("tool", 工具名)       —— 调用工具（前端展示"正在..."）
+      ("thinking", 文本增量) —— 模型的思维链（仅模型返回 reasoning_content 时有）
+      ("token", 文本增量)    —— 最终回答，逐字到达
+      ("tool", dict)         —— 工具调用状态：{seq, name, label, args, status, summary}
       ("products", 商品列表) —— 定稿的真实商品，给前端渲染卡片
+      ("order_draft", 草稿)  —— 待确认订单（前端渲染确认卡片，用户点确认才真正下单）
       ("memory", 说明)       —— 记忆保存/删除的提示（前端可选展示）
     """
     client = AsyncOpenAI(api_key=config.DEEPSEEK_API_KEY, base_url=config.DEEPSEEK_BASE_URL)
@@ -169,45 +367,90 @@ async def run_agent(user_message: str, history: list, token: str = None,
                 seen_products.add(pid)
                 pool.append(p)
 
-    # ReAct 循环：思考→工具调用→观察→再思考
+    # ReAct 循环：思考→工具调用→观察→再思考（每轮都 stream=True，边生成边下发）
+    seq = 0
     for _ in range(config.MAX_TOOL_ROUNDS):
-        resp = await client.chat.completions.create(
+        content, calls, cut, emitted = "", {}, None, 0
+
+        stream = await client.chat.completions.create(
             model=config.LLM_MODEL,
             messages=messages,
             tools=TOOL_SCHEMAS,
             tool_choice="auto",
+            stream=True,
         )
-        msg = resp.choices[0].message
+        async for chunk in stream:
+            choices = getattr(chunk, "choices", None)
+            if not choices:
+                continue  # 只带 usage 的空 chunk
+            delta = choices[0].delta
 
-        if not msg.tool_calls:
-            # 最终回答已在本次响应中，直接整段输出（省一次重复请求）
-            # 强制剥离模型可能复读出的内部附注（prompt 约束不可靠，必须输出口兜底）
-            content = _LEAK_RE.split(msg.content or "")[0].rstrip()
-            if content:
-                yield ("token", content)
+            # 思维链：只有支持 reasoning 的模型（如 deepseek-reasoner）才会给
+            think = getattr(delta, "reasoning_content", None)
+            if think:
+                yield ("thinking", think)
+
+            tool_deltas = getattr(delta, "tool_calls", None)
+            if tool_deltas:
+                _merge_tool_calls(calls, tool_deltas)
+
+            piece = getattr(delta, "content", None)
+            if not piece:
+                continue
+            content += piece
+            # 内部附注兜底（prompt 约束不可靠）：边流边找标记，命中即止
+            if cut is None:
+                leak = _LEAK_RE.search(content)
+                if leak:
+                    cut = leak.start()
+            # 未命中时留 _LEAK_HOLD 字回退窗口，避免标记被切成两半从缺口漏给用户
+            limit = cut if cut is not None else len(content) - _LEAK_HOLD
+            if limit > emitted:
+                yield ("token", content[emitted:limit])
+                emitted = limit
+
+        visible = content if cut is None else content[:cut]
+        if emitted < len(visible):  # 冲掉回退窗口里的尾巴
+            yield ("token", visible[emitted:])
+            emitted = len(visible)
+
+        if not calls:
+            # 本轮就是最终回答，正文已经逐字发完
+            if visible and not locked:
                 # 兜底：没走定稿流程的单品咨询，仅当文本 ID 确在本轮真实结果中时出卡，
                 # 绝不跨库补查（否则模型编造的 ID 会映射成无关的真实商品）
-                if not locked:
-                    by_id = {p.get("id"): p for p in pool}
-                    cards, cids = [], set()
-                    for m in _ID_RE.findall(content):
-                        pid = int(m)
-                        if pid in by_id and pid not in cids:
-                            cids.add(pid)
-                            cards.append(by_id[pid])
-                    if cards:
-                        yield ("products", cards[:_MAX_CARDS])
+                by_id = {p.get("id"): p for p in pool}
+                cards, cids = [], set()
+                for m in _ID_RE.findall(visible):
+                    pid = int(m)
+                    if pid in by_id and pid not in cids:
+                        cids.add(pid)
+                        cards.append(by_id[pid])
+                if cards:
+                    yield ("products", cards[:_MAX_CARDS])
             return
 
-        # 记录模型的工具调用请求
-        messages.append(msg.model_dump(exclude_none=True))
+        # 记录模型的工具调用请求（reasoning 不回传，避免模型复述思维链）
+        ordered = [calls[i] for i in sorted(calls)]
+        messages.append({
+            "role": "assistant",
+            "content": content or None,
+            "tool_calls": ordered,
+        })
 
         # 逐个执行工具，把结果喂回模型（Observe）
-        for call in msg.tool_calls:
-            name = call.function.name
-            yield ("tool", name)
+        for call in ordered:
+            name = call["function"]["name"]
+            raw_args = call["function"].get("arguments") or "{}"
             try:
-                args = json.loads(call.function.arguments or "{}")
+                args = json.loads(raw_args) if raw_args.strip() else {}
+            except Exception:
+                args = {}
+            seq += 1
+            yield ("tool", _tool_event(name, args, "running", "", seq))
+
+            summary, ok = "", True
+            try:
                 if name == "recommend_products":
                     # 定稿工具由编排层本地校验，不走 HTTP：模型只能勾选本轮真实查到的商品
                     picks = _valid_picks(args.get("product_ids"), pool)
@@ -215,19 +458,35 @@ async def run_agent(user_message: str, history: list, token: str = None,
                     if picks:
                         locked = picks
                         yield ("products", picks)
+                        summary = f"已定稿 {len(picks)} 款商品"
+                    else:
+                        summary = "上报的商品不在查询结果中，已要求重选"
+                elif name == "create_order_draft":
+                    # 编排层本地生成草稿：只给前端渲染确认卡片，绝不在这里调下单接口
+                    result_str, draft = await _build_order_draft(args, tools, pool)
+                    if draft:
+                        yield ("order_draft", draft)
+                        summary = f"待确认 ¥{draft['goodsAmount']}"
+                    else:
+                        summary = "商品不在查询结果中，已拒绝"
                 elif name in ("save_memory", "forget_memory"):
                     result_str, mem_result = _run_memory_tool(name, args)
+                    summary = (mem_result or {}).get("message") or "未登录，未保存"
                     if mem_result and mem_result.get("message"):
                         yield ("memory", mem_result["message"])
                 else:
                     result = await tools[name](**args)
                     result_str = json.dumps(result, ensure_ascii=False, default=str)
                     collect(result, name)
+                    summary = _summarize_result(result)
             except Exception as e:  # 工具失败也反馈给模型，让它改道而不是崩
+                ok = False
                 result_str = json.dumps({"error": f"工具执行失败: {e}"}, ensure_ascii=False)
+                summary = f"失败：{e}"
 
+            yield ("tool", _tool_event(name, args, "ok" if ok else "error", summary, seq))
             messages.append(
-                {"role": "tool", "tool_call_id": call.id, "content": result_str}
+                {"role": "tool", "tool_call_id": call["id"], "content": result_str}
             )
 
     # 超过最大轮数，兜底直接让模型基于现有信息回答

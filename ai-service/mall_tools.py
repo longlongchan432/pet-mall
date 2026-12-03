@@ -5,6 +5,14 @@ from config import MALL_API_BASE
 _TIMEOUT = httpx.Timeout(8.0)
 
 
+def _page_list(data: dict) -> list:
+    """兼容分页返回 {total, list} 与旧的全量数组两种形状。"""
+    payload = data.get("data")
+    if isinstance(payload, dict):
+        return payload.get("list") or []
+    return payload or []
+
+
 def _compact_product(p: dict, with_desc: bool = False) -> dict:
     """裁剪商品字段，列表场景不带长描述，控制 token。"""
     out = {
@@ -43,11 +51,93 @@ async def resolve_user_id(token: str):
     return str(uid) if uid is not None else None
 
 
+async def resolve_user_role(token: str):
+    """用商城 token 取用户角色（管理员用量看板用）。失败返回 None。"""
+    try:
+        data = await _get("/user/info", token=token)
+        return (data.get("data") or {}).get("role")
+    except Exception:
+        return None
+
+
+async def fetch_product_card(product_id):
+    """按 ID 取一件商品，供回放历史时补卡片（要图片，内部附注里没有）。查不到返回 None。"""
+    try:
+        body = await _get(f"/product/public/{product_id}")
+    except Exception:
+        return None
+    p = body.get("data") or {}
+    if not p.get("id"):
+        return None
+    return _compact_product(p)
+
+
+async def fetch_order(token: str, order_id):
+    """按 ID 取订单（下单成功后回写卡片用）。后端 /order/{id} 会校验归属，拿不到就返回 None。"""
+    try:
+        body = await _get(f"/order/{int(order_id)}", token=token)
+    except Exception:
+        return None
+    o = body.get("data") or {}
+    if not o.get("id"):
+        return None
+    return {
+        "id": o.get("id"),
+        "orderNo": o.get("orderNo"),
+        "totalAmount": o.get("totalAmount"),
+        "status": o.get("status"),
+        "address": o.get("address"),
+        "receiverName": o.get("receiverName"),
+        "receiverPhone": o.get("receiverPhone"),
+        "createTime": o.get("createTime"),
+        "items": [
+            {"name": it.get("productName"), "quantity": it.get("quantity"), "price": it.get("price")}
+            for it in (o.get("orderItems") or [])
+        ],
+    }
+
+
 async def search_products(keyword: str) -> str:
-    """按关键词搜索上架商品。"""
-    data = await _get("/product/public/search", {"keyword": keyword})
+    """按关键词搜索上架商品（后端已分页，这里只取前 10 条）。"""
+    data = await _get("/product/public/search", {"keyword": keyword, "size": 10, "sort": "sales_desc"})
+    items = _page_list(data)
+    return {"count": len(items), "products": [_compact_product(p) for p in items]}
+
+
+async def get_product_reviews(product_id: int, limit: int = 20) -> str:
+    """某商品的评价概况：均分、星级分布、最近评价原文，供 AI 归纳口碑。
+
+    只返回审核通过的评价（后端已过滤）。正文截到 200 字、最多 20 条，
+    避免几百条评价把上下文撑爆——总结用不到全部原文。
+    """
+    try:
+        summary = await _get(f"/review/summary/{int(product_id)}")
+    except Exception:
+        summary = {}
+    try:
+        data = await _get(f"/review/product/{int(product_id)}")
+    except Exception:
+        data = {}
     items = data.get("data") or []
-    return {"count": len(items), "products": [_compact_product(p) for p in items[:10]]}
+    s = summary.get("data") or {}
+    reviews = []
+    for r in items[:limit]:
+        content = (r.get("content") or "").strip()
+        if not content:
+            continue
+        reviews.append({
+            "rating": r.get("rating"),
+            "content": content[:200],
+            "time": (r.get("createTime") or "")[:10],
+        })
+    return {
+        "productId": product_id,
+        "total": s.get("total", len(items)),
+        "avgRating": s.get("avgRating", 0),
+        "distribution": s.get("distribution") or {},
+        "reviews": reviews,
+        "empty": len(items) == 0,
+    }
 
 
 async def get_product_detail(product_id: int) -> str:
@@ -61,13 +151,11 @@ async def get_product_detail(product_id: int) -> str:
 
 async def recommend_hot_products(category_id: int = None) -> str:
     """按销量推荐热门商品（可限定分类），返回销量最高的 5 件。"""
-    params = {"status": 1}
+    params = {"status": 1, "size": 5, "sort": "sales_desc"}
     if category_id is not None:
         params["categoryId"] = category_id
     data = await _get("/product/public/list", params)
-    items = data.get("data") or []
-    items.sort(key=lambda p: p.get("sales") or 0, reverse=True)
-    return {"products": [_compact_product(p) for p in items[:5]]}
+    return {"products": [_compact_product(p) for p in _page_list(data)]}
 
 
 async def get_my_orders(token: str, status: int = None) -> str:
@@ -181,6 +269,98 @@ async def delete_cart_item(token: str, cart_id: int) -> str:
     raise RuntimeError(result.get("message") or f"HTTP {resp.status_code}")
 
 
+# ---- 优惠券 / 收货地址 / 账户 ----
+def _coupon_desc(c: dict) -> str:
+    """把券面额算成一句人话：模型自己算满减/折扣容易算错，能给的都先算好。"""
+    try:
+        val = float(c.get("value") or 0)
+        thr = float(c.get("threshold") or 0)
+    except (TypeError, ValueError):
+        return str(c.get("name") or "")
+    if c.get("type") == 1:  # 满减
+        return f"满{thr:g}减{val:g}"
+    return f"满{thr:g}享{val * 10:g}折" if thr > 0 else f"{val * 10:g}折"
+
+
+async def get_coupon_center(token: str):
+    """领券中心：可以领取的券（含门槛面额与剩余张数）。"""
+    data = await _get("/coupon/list", token=token)
+    items = data.get("data") or []
+    return {
+        "count": len(items),
+        "coupons": [
+            {
+                "couponId": c.get("id"),  # 领券传这个 id
+                "name": c.get("name"),
+                "rule": _coupon_desc(c),
+                "stock": c.get("stock"),
+            }
+            for c in items[:10]
+        ],
+    }
+
+
+async def get_my_coupons(token: str):
+    """当前用户已领取的券。myCouponId 是支付时用的券ID，和 couponId 不是一回事。"""
+    data = await _get("/coupon/my", token=token)
+    items = data.get("data") or []
+    return {
+        "count": len(items),
+        "coupons": [
+            {
+                "myCouponId": c.get("id"),  # 支付时传这个
+                "name": c.get("name"),
+                "rule": _coupon_desc(c),
+                "status": "未使用" if c.get("status") == 0 else "已使用",
+            }
+            for c in items[:10]
+        ],
+    }
+
+
+async def receive_coupon(token: str, coupon_id: int):
+    """领取一张券（coupon_id 取自 get_coupon_center）。"""
+    async with httpx.AsyncClient(timeout=_TIMEOUT, trust_env=False) as client:
+        resp = await client.post(
+            f"{MALL_API_BASE}/coupon/receive/{int(coupon_id)}",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        resp.raise_for_status()
+        result = resp.json()
+    if result.get("code") == 200:
+        return {"success": True, "message": result.get("message", "领取成功")}
+    raise RuntimeError(result.get("message") or f"HTTP {resp.status_code}")
+
+
+async def list_addresses(token: str):
+    """当前用户保存的收货地址。"""
+    data = await _get("/address/list", token=token)
+    items = data.get("data") or []
+    return {
+        "count": len(items),
+        "addresses": [
+            {
+                "id": a.get("id"),
+                "receiverName": a.get("receiverName"),
+                "receiverPhone": a.get("receiverPhone"),
+                "detail": a.get("detail"),
+                "isDefault": bool(a.get("isDefault")),
+            }
+            for a in items
+        ],
+    }
+
+
+async def get_balance(token: str):
+    """当前用户账户余额（余额支付用）。只取需要的字段，别把整条用户记录喂给模型。"""
+    data = await _get("/user/info", token=token)
+    u = data.get("data") or {}
+    return {
+        "username": u.get("username"),
+        "balance": float(u.get("balance") or 0),
+    }
+
+
 # ---- 宠物档案 ----
 async def get_my_pet_profile(token: str) -> str:
     """查询当前用户的宠物档案。"""
@@ -191,6 +371,7 @@ async def get_my_pet_profile(token: str) -> str:
         "profiles": [
             {
                 "id": p.get("id"),
+                "name": p.get("name"),
                 "petType": p.get("petType"),
                 "breed": p.get("breed"),
                 "ageMonths": p.get("ageMonths"),
@@ -206,6 +387,7 @@ async def get_my_pet_profile(token: str) -> str:
 async def set_pet_profile(
     token: str,
     pet_type: str,
+    name: str = None,
     breed: str = None,
     age_months: int = None,
     weight_kg: float = None,
@@ -214,6 +396,7 @@ async def set_pet_profile(
 ) -> str:
     """设置或更新用户的宠物档案。"""
     body = {
+        "name": name,
         "petType": pet_type,
         "breed": breed,
         "ageMonths": age_months,
@@ -259,6 +442,20 @@ TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {"keyword": {"type": "string", "description": "搜索关键词"}},
                 "required": ["keyword"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_product_reviews",
+            "description": "查看某商品的评价概况：平均分、星级分布、最近评价原文。用户问「评价怎么样/口碑如何/值不值得买/有没有差评」时调用。product_id 必须来自本轮真实查询结果。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "product_id": {"type": "integer", "description": "商品ID（本轮查到的真实商品）"},
+                },
+                "required": ["product_id"],
             },
         },
     },
@@ -386,10 +583,11 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "set_pet_profile",
-            "description": "设置或更新用户的宠物档案。用户主动提供宠物信息（如「我养了一只金毛犬，2岁」）时调用。",
+            "description": "设置或更新用户的宠物档案。用户主动提供宠物信息（如「我养了一只叫豆豆的金毛，2岁」）时调用。同一品种有多只时务必分别建档，并用 name 区分。",
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "name": {"type": "string", "description": "宠物名字（如「豆豆」）。用户没说就主动问一句；同品种多只时必须区分"},
                     "pet_type": {"type": "string", "description": "宠物类型: dog(狗)/cat(猫)/bird(鸟)/fish(鱼)/other(其他)"},
                     "breed": {"type": "string", "description": "品种"},
                     "age_months": {"type": "integer", "description": "年龄（月）"},
@@ -443,6 +641,79 @@ TOOL_SCHEMAS = [
             }
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_coupon_center",
+            "description": "查询领券中心当前可领取的优惠券（含满减/折扣规则和剩余张数）。用户问有什么优惠、怎么买更便宜、有没有券可以领时调用。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_my_coupons",
+            "description": "查询当前用户已领取的优惠券及使用状态。用户问「我有什么券」「我的券还能用吗」时调用。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "receive_coupon",
+            "description": "领取一张优惠券。只有用户明确表示要领某张券时才调用；coupon_id 必须来自 get_coupon_center 的返回结果，不得自行编造。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "coupon_id": {"type": "integer", "description": "优惠券ID（来自 get_coupon_center 返回的 couponId）"},
+                },
+                "required": ["coupon_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_addresses",
+            "description": "查询当前用户保存的收货地址。用户问「我有哪些地址」「寄到哪里」时调用。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_balance",
+            "description": "查询当前用户的账户余额。用户问「我余额还有多少」「够不够买」时调用。",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_order_draft",
+            "description": "生成待确认的订单草稿（不会真正下单，系统会给用户展示确认卡片，用户点「确认下单」才创建订单）。用户明确表示要买、要下单时调用；商品ID只能来自本轮真实查询结果，不能编造。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "description": "要购买的商品清单",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "product_id": {"type": "integer", "description": "商品ID（本轮查到的真实商品）"},
+                                "quantity": {"type": "integer", "description": "数量，默认1"},
+                            },
+                            "required": ["product_id"],
+                        },
+                    },
+                    "address_id": {"type": "integer", "description": "收货地址ID（可选，来自 list_addresses；不传则用默认地址）"},
+                    "coupon_id": {"type": "integer", "description": "我的券ID（可选，来自 get_my_coupons 的 myCouponId，仅用于提示支付时可用哪张券）"},
+                },
+                "required": ["items"],
+            },
+        },
+    },
 ]
 
 # 名称 → 实现。需要登录的工具通过 token 闭包注入。
@@ -450,6 +721,7 @@ def build_tool_map(token: str) -> dict:
     return {
         "search_products": search_products,
         "get_product_detail": get_product_detail,
+        "get_product_reviews": get_product_reviews,
         "recommend_hot_products": recommend_hot_products,
         "recommend_products": lambda **kw: None,  # 由 agent.py 本地执行，不走 HTTP
         "get_my_orders": lambda **kw: get_my_orders(token, **kw),
@@ -457,6 +729,12 @@ def build_tool_map(token: str) -> dict:
         "add_to_cart": lambda **kw: add_to_cart(token, **kw),
         "get_cart": lambda: get_cart(token),
         "delete_cart_item": lambda cart_id: delete_cart_item(token, cart_id),
+        "create_order_draft": lambda **kw: None,  # 由 agent.py 本地执行，不走 HTTP
+        "get_coupon_center": lambda: get_coupon_center(token),
+        "get_my_coupons": lambda: get_my_coupons(token),
+        "receive_coupon": lambda coupon_id: receive_coupon(token, coupon_id),
+        "list_addresses": lambda: list_addresses(token),
+        "get_balance": lambda: get_balance(token),
         "get_my_pet_profile": lambda: get_my_pet_profile(token),
         "set_pet_profile": lambda **kw: set_pet_profile(token, **kw),
         "delete_pet_profile": lambda pet_id: delete_pet_profile(token, pet_id),

@@ -35,32 +35,55 @@ class FakeCall:
         self.function = type("F", (), {"name": name, "arguments": arguments})()
 
 
-class FakeChoice:
-    def __init__(self, msg):
-        self.message = msg
+class FakeDelta:
+    def __init__(self, content=None, tool_calls=None, reasoning_content=None):
+        self.content = content
+        self.tool_calls = tool_calls
+        self.reasoning_content = reasoning_content
+
+
+class FakeToolDelta:
+    """流式 tool_calls 分片：index 标记第几个调用，id/name 只在首片给。"""
+
+    def __init__(self, index, cid=None, name=None, arguments=None):
+        self.index = index
+        self.id = cid
+        self.function = type("F", (), {"name": name, "arguments": arguments})()
+
+
+class FakeChunk:
+    def __init__(self, delta):
+        self.choices = [type("C", (), {"delta": delta})()]
 
 
 class FakeResponse:
+    """非流式兜底：create(stream=False) 才会走到。"""
+
     def __init__(self, msg):
-        self.choices = [FakeChoice(msg)]
+        self.choices = [type("C", (), {"message": msg})()]
+
+
+def _chunks_from(msg):
+    """把一条完整消息拆成 stream chunk：正文逐字，tool_calls 的 arguments 分两段。"""
+    chunks = []
+    for ch in msg.content or "":
+        chunks.append(FakeChunk(FakeDelta(content=ch)))
+    for i, call in enumerate(msg.tool_calls or []):
+        args = call.function.arguments or "{}"
+        chunks.append(FakeChunk(FakeDelta(tool_calls=[FakeToolDelta(i, call.id, call.function.name, "")])))
+        mid = len(args) // 2  # 参数分两片，验证增量拼接
+        for seg in (args[:mid], args[mid:]):
+            if seg:
+                chunks.append(FakeChunk(FakeDelta(tool_calls=[FakeToolDelta(i, None, None, seg)])))
+    return chunks
 
 
 class FakeStream:
-    def __init__(self, text):
-        self._text = text
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *a):
-        pass
+    def __init__(self, msg):
+        self._chunks = _chunks_from(msg)
 
     def __aiter__(self):
-        chunks = [
-            type("D", (), {"choices": [type("C", (), {"delta": type("Delta", (), {"content": t})()})()]})()
-            for t in self._text
-        ]
-        return _aiter(chunks)
+        return _aiter(self._chunks)
 
 
 async def _aiter(items):
@@ -74,12 +97,15 @@ class FakeCompletions:
         self._final_text = final_text
         self._n = 0
 
-    async def create(self, **kw):
-        if kw.get("stream"):
-            return FakeStream(self._final_text)
+    def _next(self):
         msg = self._scripted[min(self._n, len(self._scripted) - 1)]
         self._n += 1
-        return FakeResponse(msg)
+        return msg
+
+    async def create(self, **kw):
+        if kw.get("stream"):
+            return FakeStream(self._next())
+        return FakeResponse(self._next())
 
 
 class FakeClient:
@@ -123,15 +149,21 @@ def test_tool_calling_loop():
     agent.build_tool_map = original_map
 
     assert called.get("keyword") == "狗粮", "工具未被正确调用"
-    assert ("tool", "search_products") in events, "未上报工具事件"
-    text = "".join(p for k, p in events if k == "token")
+    tool_events = [p for k, p in events if k == "tool"]
+    assert any(e.get("name") == "search_products" and e.get("status") == "running" for e in tool_events), \
+        f"未上报工具 running 事件: {tool_events}"
+    assert any(e.get("name") == "search_products" and e.get("status") == "ok" for e in tool_events), \
+        f"未上报工具成功状态: {tool_events}"
+    token_events = [p for k, p in events if k == "token"]
+    text = "".join(token_events)
     assert text == final_text, f"最终回答不一致: {text!r}"
-    print("PASS: 工具调用循环（ReAct）正常，工具结果被喂回模型并流式输出")
+    assert len(token_events) > 1, f"回答未按增量流式下发: {token_events}"
+    print("PASS: 工具调用循环（ReAct）正常，工具事件带状态，回答按增量真流式下发")
 
 
 def test_tool_schemas_valid():
     # recommend_products / save_memory / forget_memory 由 agent 编排层本地执行（不走 HTTP）
-    LOCAL_TOOLS = {"recommend_products", "save_memory", "forget_memory"}
+    LOCAL_TOOLS = {"recommend_products", "save_memory", "forget_memory", "create_order_draft"}
     names = {t["function"]["name"] for t in mall_tools.TOOL_SCHEMAS}
     impls = set(mall_tools.build_tool_map("fake-token").keys())
     # 声明 = 实现集合 ∪ 本地工具
@@ -149,6 +181,14 @@ def test_compact_product():
     detail = mall_tools._compact_product(p, with_desc=True)
     assert len(detail["description"]) <= 300, "描述应被截断"
     print("PASS: 商品字段裁剪正常（控制 token）")
+
+
+def test_coupon_desc():
+    """券面额由工具算好再给模型，避免它自己算错满减/折扣。"""
+    assert mall_tools._coupon_desc({"type": 1, "threshold": 199, "value": 20}) == "满199减20"
+    assert mall_tools._coupon_desc({"type": 2, "threshold": 0, "value": 0.9}) == "9折"
+    assert mall_tools._coupon_desc({"type": 2, "threshold": 100, "value": 0.85}) == "满100享8.5折"
+    print("PASS: 优惠券面额文案计算正确")
 
 
 def test_cart_pet_tools_schemas():
@@ -344,10 +384,70 @@ def test_session_ownership():
         _restore_memory()
 
 
+def test_rate_limit_logic():
+    """限流计数/身份隔离/用量查询（用假 Redis，离线可跑）。"""
+    import ratelimit
+
+    class FakeRedis:
+        def __init__(self):
+            self.counters = {}
+            self.expirations = {}
+            self.hashes = {}
+
+        def incr(self, key):
+            self.counters[key] = self.counters.get(key, 0) + 1
+            return self.counters[key]
+
+        def expire(self, key, secs):
+            self.expirations[key] = secs
+
+        def pipeline(self):
+            return self
+
+        def hincrby(self, key, field, amount):
+            h = self.hashes.setdefault(key, {})
+            h[field] = h.get(field, 0) + amount
+
+        def sadd(self, key, member):
+            pass
+
+        def execute(self):
+            return []
+
+        def hgetall(self, key):
+            return dict(self.hashes.get(key, {}))
+
+    fake = FakeRedis()
+    ratelimit._client = fake
+    ratelimit._failed = False
+    old_limit = config.AI_RATE_LIMIT_DAILY
+    config.AI_RATE_LIMIT_DAILY = 3
+    try:
+        # 用户与访客分开计数，各自上限 3
+        results = [ratelimit.check_and_incr("7", "1.2.3.4") for _ in range(4)]
+        assert [r[0] for r in results] == [True, True, True, False], f"限流未生效: {results}"
+        assert results[-1][1:3] == (4, 3), f"用量/上限错误: {results[-1]}"
+        other = ratelimit.check_and_incr(None, "5.6.7.8")
+        assert other[0] is True, "不同 IP 不应互相影响"
+        # 过期时间必须设，否则计数永不清零
+        assert fake.expirations, "INCR 后未设置 EXPIRE"
+
+        # 用量统计可读
+        ratelimit.record_tokens("7", "1.2.3.4", "你好", "您好", 1)
+        rows = ratelimit.today_usage(1)
+        assert any(r["chats"] == 1 and r["estTokens"] > 0 for r in rows), f"用量未落账: {rows}"
+        print("PASS: Redis 限流计数、身份隔离与用量统计正常")
+    finally:
+        config.AI_RATE_LIMIT_DAILY = old_limit
+        ratelimit._client = None
+        ratelimit._failed = False
+
+
 if __name__ == "__main__":
     test_tool_schemas_valid()
     test_compact_product()
     test_tool_calling_loop()
+    test_coupon_desc()
     test_cart_pet_tools_schemas()
     test_memory_roundtrip()
     test_memory_dedupe_and_cap()
@@ -355,4 +455,5 @@ if __name__ == "__main__":
     test_memory_injection_and_local_tools()
     test_session_title()
     test_session_ownership()
+    test_rate_limit_logic()
     print("\n全部自检通过 [OK]")
