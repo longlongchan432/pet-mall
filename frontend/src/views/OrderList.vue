@@ -27,7 +27,13 @@
                 <div class="item-info">
                   <h4>{{ item.productName }}</h4>
                   <p>¥{{ item.price }} x {{ item.quantity }}</p>
-                  <el-button v-if="order.status === 3" type="text" size="small" @click="openReview(order.id, item)">评价</el-button>
+                  <el-button
+                    v-if="order.status === 3"
+                    type="text"
+                    size="small"
+                    :disabled="isReviewed(order.id, item.productId)"
+                    @click="openReview(order.id, item)"
+                  >{{ isReviewed(order.id, item.productId) ? '已评价' : '评价' }}</el-button>
                 </div>
               </div>
               <div class="order-footer">
@@ -37,7 +43,9 @@
                   <el-button v-if="order.status === 0" @click="cancelOrder(order.id)">取消</el-button>
                   <el-button v-if="order.status === 2" type="success" @click="receiveOrder(order.id)">确认收货</el-button>
                   <el-button v-if="order.status === 2 || order.status === 3" @click="openTrack(order)">查看物流</el-button>
-                  <el-button v-if="order.status === 3" type="primary" plain @click="openOrderReview(order)">评价</el-button>
+                  <el-button v-if="order.status === 3" type="primary" plain :disabled="!hasUnreviewed(order)" @click="openOrderReview(order)">
+                    {{ hasUnreviewed(order) ? '评价' : '已全部评价' }}
+                  </el-button>
                   <el-button v-if="order.status === 3" type="warning" @click="refundOrder(order.id)">申请退款</el-button>
                   <span v-if="order.status === 5" class="refund-status">等待商家处理退款</span>
                   <span v-if="order.status === 6" class="refund-status refunded">退款已完成</span>
@@ -50,10 +58,18 @@
         <el-dialog title="选择支付方式" :visible.sync="payDialogVisible" width="450px">
           <el-radio-group v-model="payForm.paymentMethod" style="display: block;">
             <div class="pay-option"><el-radio :label="4" :disabled="!userBalance || userBalance < payableAmount()">余额支付 (¥{{ (userBalance || 0).toFixed(2) }})</el-radio></div>
+            <div class="pay-option"><el-radio :label="1">支付宝（沙箱）</el-radio></div>
           </el-radio-group>
-          <el-select v-model="selectedCouponId" clearable placeholder="选择优惠券（可选）" style="width: 100%; margin-top: 8px;">
+          <el-select
+            v-model="selectedCouponId"
+            clearable
+            :disabled="payForm.paymentMethod === 1"
+            placeholder="选择优惠券（可选）"
+            style="width: 100%; margin-top: 8px;"
+          >
             <el-option v-for="c in myCoupons" :key="c.id" :value="c.id" :label="couponLabel(c)"></el-option>
           </el-select>
+          <p v-if="payForm.paymentMethod === 1" class="pay-tip">支付宝支付暂不支持优惠券，金额为订单原价</p>
           <p class="pay-total">订单金额：¥{{ (payForm.orderAmount || 0).toFixed(2) }}<span v-if="selectedCouponId !== null">，券后应付：<b>¥{{ payableAmount().toFixed(2) }}</b></span></p>
           <span slot="footer">
             <el-button @click="payDialogVisible = false">取消</el-button>
@@ -67,7 +83,12 @@
             <div v-for="item in currentOrderForReview.orderItems" :key="item.id" class="order-review-item">
               <img :src="getImageUrl(item.productImage)" alt="" class="item-thumb">
               <span class="item-name">{{ item.productName }}</span>
-              <el-button type="text" size="small" @click="goReviewItem(item)">去评价</el-button>
+              <el-button
+                type="text"
+                size="small"
+                :disabled="isReviewed(currentOrderForReview.id, item.productId)"
+                @click="goReviewItem(item)"
+              >{{ isReviewed(currentOrderForReview.id, item.productId) ? '已评价' : '去评价' }}</el-button>
             </div>
           </div>
           <span slot="footer">
@@ -154,14 +175,33 @@ export default {
       orderReviewDialogVisible: false,
       currentOrderForReview: null,
       trackDialogVisible: false,
-      trackList: []
+      trackList: [],
+      reviewedMap: {}  // "orderId-productId" -> true，用于按钮显示「已评价」
     }
   },
   mounted() {
     this.loadOrders()
     this.loadUserBalance()
+    this.loadMyReviewed()
   },
   methods: {
+    // 拉取我已提交的评价，构建「订单+商品」索引（评价是否已提交只能由服务端说了算）
+    async loadMyReviewed() {
+      try {
+        const res = await api.get('/review/my-list')
+        const map = {}
+        if (res.code === 200) {
+          (res.data || []).forEach(r => { map[r.orderId + '-' + r.productId] = true })
+        }
+        this.reviewedMap = map
+      } catch (e) { /* 拿不到就退化成「都能点」，由后端校验兜底 */ }
+    },
+    isReviewed(orderId, productId) {
+      return !!this.reviewedMap[orderId + '-' + productId]
+    },
+    hasUnreviewed(order) {
+      return (order.orderItems || []).some(it => !this.isReviewed(order.id, it.productId))
+    },
     getImageUrl(imagePath) {
       if (!imagePath) return '/images/default.jpg'
       if (imagePath.startsWith('http')) return imagePath
@@ -219,10 +259,11 @@ export default {
           rating: this.reviewForm.rating,
           content: this.reviewForm.content || ''
         })
-        this.$message.success('评价成功')
+        this.$message.success('评价成功，等待审核')
         this.reviewDialogVisible = false
+        this.loadMyReviewed()  // 立刻把按钮切成「已评价」
       } catch (e) {
-        this.$message.error('评价失败')
+        this.$message.error(e.message || '评价失败')
       }
     },
     async loadUserBalance() {
@@ -236,6 +277,7 @@ export default {
     openPayDialog(order) {
       this.payForm = {
         orderId: order.id,
+        orderNo: order.orderNo,
         orderAmount: parseFloat(order.totalAmount),
         paymentMethod: (this.userBalance || 0) >= parseFloat(order.totalAmount) ? 4 : 1
       }
@@ -274,10 +316,51 @@ export default {
       if (this.payForm.paymentMethod === 4) {
         // 余额支付，弹出密码验证
         this.passwordDialogVisible = true
+      } else if (this.payForm.paymentMethod === 1) {
+        // 支付宝沙箱：新窗口打开收银台，然后轮询查单
+        await this.openAlipay()
       } else {
-        // 其他支付方式，直接支付
         await this.doPay()
       }
+    },
+    // 打开支付宝收银台：后端返回自动提交的 form HTML，写进新窗口即跳转
+    async openAlipay() {
+      try {
+        const res = await api.post(`/pay/alipay/${this.payForm.orderId}`)
+        if (res.code === 200 && res.data) {
+          this.payDialogVisible = false
+          const w = window.open('', '_blank')
+          if (!w) {
+            this.$message.error('浏览器拦截了弹窗，请允许后重试')
+            return
+          }
+          w.document.open()
+          w.document.write(res.data)
+          w.document.close()
+          this.$message.info('已打开支付宝沙箱收银台，请用沙箱买家账号付款')
+          this.pollPayStatus(this.payForm.orderNo)
+        }
+      } catch (e) {
+        this.$message.error(e.message || '发起支付宝支付失败')
+      }
+    },
+    // 轮询本地/查单状态：支付完成后自动刷新列表（最多约 2 分钟）
+    pollPayStatus(orderNo) {
+      if (!orderNo) return
+      let times = 0
+      const timer = setInterval(async () => {
+        times++
+        try {
+          const r = await api.get(`/pay/status/${orderNo}`)
+          if (r.code === 200 && r.data && r.data.paid) {
+            clearInterval(timer)
+            this.$message.success('支付成功')
+            this.loadOrders()
+            this.loadUserBalance()
+          }
+        } catch (e) { /* 查询失败静默，等下一轮 */ }
+        if (times >= 40) clearInterval(timer)
+      }, 3000)
     },
     async doPay() {
       try {
@@ -476,6 +559,12 @@ export default {
   flex: 1;
   font-size: 14px;
   color: #303133;
+}
+
+.pay-tip {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #909399;
 }
 
 .refund-status {

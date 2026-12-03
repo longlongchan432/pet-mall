@@ -63,6 +63,14 @@
             <i class="el-icon-chat-dot-round"></i>
             <span slot="title">评价审核</span>
           </el-menu-item>
+          <el-menu-item index="/admin/ai-usage" v-if="userRole === 2">
+            <i class="el-icon-data-analysis"></i>
+            <span slot="title">AI 用量</span>
+          </el-menu-item>
+          <el-menu-item index="/admin/seckill-ops" v-if="userRole === 2">
+            <i class="el-icon-timer"></i>
+            <span slot="title">秒杀运营</span>
+          </el-menu-item>
         </template>
       </el-menu>
     </el-aside>

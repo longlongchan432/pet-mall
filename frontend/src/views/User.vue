@@ -106,7 +106,7 @@
                 </div>
                 <div v-for="p in petProfiles" :key="p.id" class="pet-card">
                   <div class="pet-card-header">
-                    <span class="pet-name">{{ getPetEmoji(p.petType) }} {{ p.breed || p.petType }}{{ p.ageMonths ? ' · ' + Math.floor(p.ageMonths / 12) + '岁' : '' }}</span>
+                    <span class="pet-name">{{ getPetEmoji(p.petType) }} {{ p.name || '未命名' }}{{ p.breed ? ' · ' + p.breed : '' }}{{ p.ageMonths ? ' · ' + Math.floor(p.ageMonths / 12) + '岁' : '' }}</span>
                     <div>
                       <el-tag v-if="p.isPrimary === 1" type="primary" size="mini">主要</el-tag>
                       <el-button size="mini" type="text" @click="editPet(p)">编辑</el-button>
@@ -124,6 +124,9 @@
               <!-- 宠物编辑弹窗 -->
               <el-dialog :title="petDialogTitle" :visible.sync="petDialogVisible" width="500px">
                 <el-form :model="petForm" label-width="80px">
+                  <el-form-item label="宠物名字">
+                    <el-input v-model="petForm.name" placeholder="如：豆豆（同品种多只时靠名字区分）"></el-input>
+                  </el-form-item>
                   <el-form-item label="宠物类型">
                     <el-select v-model="petForm.petType" placeholder="请选择">
                       <el-option label="狗 (dog)" value="dog"></el-option>
@@ -251,6 +254,7 @@ export default {
       petDialogTitle: '添加宠物',
       petForm: {
         id: null,
+        name: '',
         petType: '',
         breed: '',
         ageMonths: null,
@@ -479,7 +483,7 @@ export default {
     },
     openAddPet() {
       this.petDialogTitle = '添加宠物'
-      this.petForm = { id: null, petType: '', breed: '', ageMonths: null, weightKg: null, notes: '', isPrimary: 0 }
+      this.petForm = { id: null, name: '', petType: '', breed: '', ageMonths: null, weightKg: null, notes: '', isPrimary: 0 }
       this.petDialogVisible = true
     },
     editPet(p) {
@@ -488,10 +492,17 @@ export default {
       this.petDialogVisible = true
     },
     async savePet() {
+      // 名字是区分「两只金毛」的唯一凭据，手动建档必须填
+      const name = (this.petForm.name || '').trim()
+      if (!name) {
+        this.$message.warning('请给宠物起个名字，同品种多只宠物要靠名字区分')
+        return
+      }
       if (!this.petForm.petType) {
         this.$message.warning('请选择宠物类型')
         return
       }
+      this.petForm.name = name
       try {
         if (this.petForm.id) {
           await api.put('/pet-profile/' + this.petForm.id, this.petForm)
@@ -503,7 +514,8 @@ export default {
         this.petDialogVisible = false
         this.loadPetProfiles()
       } catch (e) {
-        this.$message.error('操作失败')
+        // 后端会给出「已有一只叫「豆豆」的宠物」这类具体原因，别再吞成“操作失败”
+        this.$message.error(e.message || '操作失败')
       }
     },
     async removePet(id) {

@@ -21,20 +21,40 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_general_ci
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:your_mysql_password}   # 与 backend application.yml 对齐；部署前在 .env 里设真实值
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-your_mysql_password}   # 与 backend application.yml 对齐；部署前在 .env 里设真实值
       MYSQL_DATABASE: pet_mall        # 项目自带的 sql/petmall.sql 里没有 CREATE DATABASE，靠这个建库
     volumes:
       - petmall-mysql-data:/var/lib/mysql
       - ./sql:/docker-entrypoint-initdb.d:ro   # 只在「数据卷为空」的第一次启动时执行这里的 .sql
     healthcheck:
       # 后端必须等 MySQL 真能连上再启动，否则 Druid 初始化失败会让容器反复重启
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:your_mysql_password}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-your_mysql_password}"]
       interval: 10s
       timeout: 5s
       retries: 12
       start_period: 30s
     # ports:
     #   - "3306:3306"     # 想用 Windows 上的 Navicat 直连调试再打开
+
+  # ── Redis（AI 对话限流与用量统计）───────────────────────────────────────
+  # 纳入 compose 后用服务名 petmall-redis:6379 互访，不再依赖宿主机 6390 的独立容器
+  petmall-redis:
+    image: redis:7-alpine
+    container_name: petmall-redis
+    restart: unless-stopped
+    command: >-
+      redis-server
+      --requirepass ${REDIS_PASSWORD:-123456}
+      --appendonly yes
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    volumes:
+      - petmall-redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${REDIS_PASSWORD:-123456} ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   # ── 后端 API（Spring Boot 2.7.18 / JDK8，context-path=/api）─────────────
   petmall-backend:
@@ -53,8 +73,23 @@ services:
       FILE_UPLOAD_PATH: /srv/petmall/upload/
       # 容器里的 localhost 是容器自己，数据库必须用 compose 服务名
       SPRING_DATASOURCE_URL: jdbc:mysql://petmall-mysql:3306/pet_mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+      # 支付宝沙箱：容器里没有 application-local.yml，全部由 .env 注入
+      # （application.yml 里 alipay.* 就是 ${ALIPAY_XXX:} 占位符）
+      ALIPAY_APP_ID: ${ALIPAY_APP_ID:-}
+      ALIPAY_GATEWAY: ${ALIPAY_GATEWAY:-https://openapi-sandbox.dl.alipaydev.com/gateway.do}
+      ALIPAY_PRIVATE_KEY: ${ALIPAY_PRIVATE_KEY:-}
+      ALIPAY_PUBLIC_KEY: ${ALIPAY_PUBLIC_KEY:-}
+      ALIPAY_NOTIFY_URL: ${ALIPAY_NOTIFY_URL:-}
+      # 同步跳回地址：必须指向浏览器实际访问的商城地址，不能写 localhost——
+      # 容器化部署后浏览器在用户机器上，localhost 指的是用户自己的电脑。
+      ALIPAY_RETURN_URL: ${ALIPAY_RETURN_URL:-http://192.168.100.129:8081/order-list}
+      # JWT 密钥必须显式注入，否则 application.yml 的默认值会让任何人都能伪造管理员 token
+      JWT_SECRET: ${JWT_SECRET:?请在项目根目录 .env 里设置 JWT_SECRET}
+      DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-123456}
     volumes:
       - /srv/petmall/upload:/srv/petmall/upload
+      # cpolar 日志只读挂进来，供 CpolarNotifyUpdater 自动跟踪域名变化
+      - /var/log/cpolar:/var/log/cpolar:ro
     ports:
       - "8080:8080"
 
@@ -63,8 +98,6 @@ services:
     build: ./ai-service
     container_name: petmall-ai
     restart: unless-stopped
-    depends_on:
-      - petmall-backend
     environment:
       TZ: Asia/Shanghai
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?请在项目根目录 .env 里填 DEEPSEEK_API_KEY}
@@ -72,6 +105,16 @@ services:
       LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
       # 容器里的「本机后端」是 petmall-backend 这个服务名
       MALL_API_BASE: http://petmall-backend:8080/api
+      # Redis 限流与用量统计：容器同网段用服务名互访，不走宿主机 6390
+      REDIS_HOST: ${REDIS_HOST:-petmall-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-123456}
+      REDIS_DB: ${REDIS_DB:-0}
+      REDIS_PREFIX: ${REDIS_PREFIX:-petmall:ai:}
+      AI_RATE_LIMIT_DAILY: ${AI_RATE_LIMIT_DAILY:-50}
+    depends_on:
+      - petmall-backend
+      - petmall-redis
     volumes:
       - petmall-ai-data:/app/data   # 会话记忆 memory.json；删卷就清空（本来也是临时数据）
     ports:
@@ -105,3 +148,4 @@ services:
 volumes:
   petmall-mysql-data:
   petmall-ai-data:
+  petmall-redis-data:

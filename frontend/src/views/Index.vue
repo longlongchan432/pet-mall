@@ -71,6 +71,15 @@
             </div>
           </div>
 
+          <!-- 排序条 -->
+          <div class="sort-bar">
+            <span :class="{ active: sort === 'new' }" @click="changeSort('new')">综合</span>
+            <span :class="{ active: sort === 'sales_desc' }" @click="changeSort('sales_desc')">销量优先</span>
+            <span :class="{ active: sort === 'price_asc' }" @click="changeSort('price_asc')">价格从低到高</span>
+            <span :class="{ active: sort === 'price_desc' }" @click="changeSort('price_desc')">价格从高到低</span>
+            <span class="sort-total">共 {{ total }} 件</span>
+          </div>
+
           <!-- 商品列表 -->
           <div class="product-list">
             <el-row :gutter="20">
@@ -120,10 +129,10 @@ export default {
   data() {
     return {
       categories: [],
-      allProducts: [],
       products: [],
       recommendProducts: [],
       activeCategory: '0',
+      sort: 'new',
       currentPage: 1,
       pageSize: 12,
       total: 0,
@@ -174,45 +183,52 @@ export default {
         console.error(e)
       }
     },
-    async loadProducts(categoryId) {
+    // 服务端分页：切换分类回到第 1 页，翻页只换页码
+    async loadProducts(categoryId, page) {
       try {
-        this.activeCategory = categoryId ? String(categoryId) : '0'
-        const params = {
-          status: 1
+        if (categoryId !== undefined) {
+          this.activeCategory = categoryId ? String(categoryId) : '0'
+          this.currentPage = 1
         }
-        if (categoryId) {
-          params.categoryId = categoryId
+        if (page) this.currentPage = page
+        const params = {
+          status: 1,
+          page: this.currentPage,
+          size: this.pageSize,
+          sort: this.sort
+        }
+        if (this.activeCategory !== '0') {
+          params.categoryId = this.activeCategory
         }
         const res = await api.get('/product/public/list', { params })
         if (res.code === 200) {
-          this.allProducts = res.data
-          this.total = res.data.length
-          this.currentPage = 1
-          this.updatePage()
+          this.products = (res.data && res.data.list) || []
+          this.total = (res.data && res.data.total) || 0
         }
       } catch (e) {
         console.error(e)
       }
     },
-    updatePage() {
-      const start = (this.currentPage - 1) * this.pageSize
-      this.products = this.allProducts.slice(start, start + this.pageSize)
+    changeSort(sort) {
+      this.sort = sort
+      this.currentPage = 1
+      this.loadProducts()
     },
     handlePageChange(page) {
-      this.currentPage = page
-      this.updatePage()
+      this.loadProducts(undefined, page)
     },
     goToDetail(id) {
       this.$router.push({ name: 'ProductDetail', params: { id } })
     },
     async loadRecommendProducts() {
       try {
-        const res = await api.get('/product/public/list', { 
-          params: { status: 1 } 
+        // 取销量前 20 再随机挑 5 个轮播，比全量拉回来 shuffle 省流量
+        const res = await api.get('/product/public/list', {
+          params: { status: 1, size: 20, sort: 'sales_desc' }
         })
         if (res.code === 200) {
-          // 随机选择5个商品进行轮播
-          const shuffled = res.data.sort(() => 0.5 - Math.random())
+          const list = (res.data && res.data.list) || []
+          const shuffled = list.sort(() => 0.5 - Math.random())
           this.recommendProducts = shuffled.slice(0, 5)
         }
       } catch (e) {
@@ -477,6 +493,42 @@ export default {
 .pagination {
   text-align: center;
   margin: 40px 0;
+}
+
+.sort-bar {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 16px 0 0;
+  padding: 10px 16px;
+  background: #fff;
+  border-radius: 8px;
+  font-size: 14px;
+  color: #666;
+}
+
+.sort-bar span {
+  cursor: pointer;
+}
+
+.sort-bar span:hover {
+  color: #ff6a3d;
+}
+
+.sort-bar span.active {
+  color: #ff6a3d;
+  font-weight: 600;
+}
+
+.sort-bar .sort-total {
+  margin-left: auto;
+  color: #999;
+  font-size: 13px;
+  cursor: default;
+}
+
+.sort-bar .sort-total:hover {
+  color: #999;
 }
 </style>
 

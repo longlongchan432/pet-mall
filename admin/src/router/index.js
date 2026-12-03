@@ -33,6 +33,18 @@ const routes = [
         component: () => import('../views/admin/AdminReviewAudit.vue'),
         meta: { role: [2] } // 仅管理员可访问
       },
+      {
+        path: 'admin/ai-usage',
+        name: 'AdminAiUsage',
+        component: () => import('../views/admin/AiUsage.vue'),
+        meta: { role: [2] }
+      },
+      {
+        path: 'admin/seckill-ops',
+        name: 'AdminSeckillOps',
+        component: () => import('../views/admin/SeckillOps.vue'),
+        meta: { role: [2] }
+      },
       // 商家路由
       {
         path: 'merchant/dashboard',

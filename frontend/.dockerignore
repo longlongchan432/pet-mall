@@ -1,4 +1,4 @@
-# 这两个必须滤掉：Windows 上装出来的 node_modules 有几百 MB 且平台相关，传进 Linux 容器只会污染构建
+# 运行镜像只需要 dist（本地 npm run build 的产物）+ nginx.conf。
+# node_modules 是 Windows 上装的，平台相关，绝不进构建上下文。
 node_modules/
-dist/
 npm-debug.log*

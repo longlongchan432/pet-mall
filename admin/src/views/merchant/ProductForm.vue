@@ -95,6 +95,19 @@ export default {
       return !!this.$route.params.id
     }
   },
+  watch: {
+    // 同一路由只换 params 时组件被复用、不会重新 mount：
+    // edit/1 → edit/2 要重拉数据，edit → add 要清空表单，否则会带着上一款商品
+    '$route.params.id'(id, oldId) {
+      if (id === oldId) return
+      if (id) {
+        this.loadProduct()
+      } else {
+        this.form = { name: '', description: '', price: 0, stock: 0, image: '', categoryId: null }
+        if (this.$refs.productForm) this.$refs.productForm.clearValidate()
+      }
+    }
+  },
   methods: {
     getImageUrl(imagePath) {
       if (!imagePath) return ''
