@@ -483,3 +483,161 @@ spring:
 2. **库存初值来源**：活动库存和商品库存是两份，后台改商品库存不会自动同步到活动。需要运营规范或后台校验。
 3. **用户体验**：异步意味着不立即出结果，需要前端配合"排队中"状态。如果用户不接受，P1（同步 + Redis 预扣）可能是更好的选择。
 4. **法律/合规**：真实秒杀要防刷、防黄牛，本设计只做了基础限流和每人一次，不含风控。
+
+---
+
+## 12. 首页展示设计：轮播图与热门推荐（2026-12-04）
+
+> 状态：**已实现并验证（2026-12-03）**。本节解决"秒杀商品放在哪里让用户看到"的问题。
+> 验证：建 4 个活动 → 接口按结束时间升序返回全部商品信息（名称/图/价格）；清理后接口返回空数组，
+> 首页自动回退到 3 张静态图。前端编译通过，42 条单测全过。
+> 前提：P1~P3 后端接口已就绪，`GET /seckill/activities` 公开可访问（只返回**进行中**活动）。
+
+### 12.1 现状与问题
+
+`frontend/src/views/Index.vue` 首页有三块内容，从上到下：
+
+| 区块 | 现状 | 数据来源 |
+|---|---|---|
+| 顶部大轮播图 | 3 张**硬编码**本地图片（宠旅驿站 / 精选商品 / 贴心服务），点击无跳转 | `bannerList` 写死在 `data()` |
+| 热门推荐轮播 | 5 个商品卡片，点击跳详情页 | 销量前 20 里随机挑 5（`loadRecommendProducts`） |
+| 商品列表 | 分类 + 排序 + 分页 | `/product/public/list` |
+
+问题：秒杀活动**没有任何入口**，用户只能碰巧进商品详情页才看到秒杀卡片。
+直接把秒杀塞进"热门推荐"会挤掉原有热门商品，也不符合"两种业务并存"的预期。
+
+### 12.2 设计原则
+
+1. **不新建"轮播图管理"功能**：秒杀活动本身就是轮播内容，管理端「秒杀运营」页已经是入口，
+   再建一套 banner CRUD 会造成两套真相（活动结束了轮播图还在）。
+2. **秒杀与热门互不挤占**：秒杀进**顶部大轮播图**，热门推荐**原样保留**在第二个轮播区，
+   两者是不同区块，不存在"谁替换谁"。
+3. **多活动全部可见**：不限制只能放 1 个秒杀；也不让秒杀无限膨胀把静态图全淹掉。
+4. **活动结束自动下架**：复用 `selectActive` 的时间/状态过滤，不需要运营手动撤轮播。
+
+### 12.3 多件秒杀商品的展示规则
+
+**排序与数量**：
+
+```
+秒杀轮播项 = 所有进行中活动，按「结束时间升序」排列（快结束的排最前，制造紧迫感）；
+           最多展示 6 个（超出部分按时间顺序截断，但活动本身仍有效，详情页仍可抢）；
+静态兜底图 = 原有 3 张，始终保留在秒杀项之后；
+最终 bannerList = [秒杀项 0..N] + [3 张静态图]，N ≤ 6。
+```
+
+为什么是 6 + 3：轮播图超过 9 项用户基本不会翻到最后；秒杀项太多时静态图退到后面仍可见，
+不会像"全替换"那样丢掉品牌展示。上限做成常量 `MAX_SECKILL_BANNERS = 6`，以后可调。
+
+**每个秒杀轮播项的内容**：
+
+| 元素 | 数据来源 | 说明 |
+|---|---|---|
+| 背景图 | 商品 `image` | 复用商品图，走 `getImageUrl()` 处理 `/upload/` 相对路径 |
+| 主标题 | 商品 `name` | 不是写死的"限时秒杀"，让用户一眼知道抢什么 |
+| 副标题 | `¥商品原价 · 仅剩 N 件` | N 取活动的 `stock`（Redis 名额更能反映实时剩余，见下） |
+| 角标 | 固定文案「限时秒杀」 | 与静态图视觉区分 |
+| 倒计时 | `endTime - now` | 与商品详情页的倒计时格式一致（`HH:mm:ss`） |
+
+**剩余名额取哪个值**：活动表的 `stock` 是**初始名额**，不会随抢购变化；Redis 的
+`petmall:seckill:stock:{actId}` 才是实时剩余。两种做法：
+
+- 简单版：显示活动表 `stock`，标注"限量 N 件"而非"仅剩 N 件"——语义准确，零额外请求；
+- 精确版：后端 `selectActive` 时顺带读 Redis 名额带出（多一次 Redis 读，每请求 N 次）。
+
+**本阶段选简单版**：文案写"限量 N 件"，不承诺实时剩余。前端已有详情页的实时信息，
+用户点进去能看到准确值；避免为轮播图引入"DB 与 Redis 不一致"的解释成本。
+
+**点击行为**：跳商品详情页 `goToDetail(productId)`，不直接调 `buy()`。
+理由：轮播图是展示位，抢购需要用户确认商品、看规则和限购提示，详情页已有完整的秒杀卡片
+（§P2 实现），流程一致。
+
+### 12.4 热门推荐如何保留
+
+热门推荐区块（`loadRecommendProducts`）**逻辑不变**，仍展示销量前 20 中随机 5 个商品。
+但要处理一个边界：**秒杀商品如果同时出现在热门推荐里，用户会在相邻两块看到同一个商品**。
+
+处理方式：拉热门推荐时过滤掉当前秒杀活动的 `productId`，从剩余商品中补足 5 个：
+
+```js
+const seckillIds = seckillActivities.map(a => a.productId)
+const candidates = allProducts.filter(p => !seckillIds.includes(p.id))
+this.recommendProducts = shuffle(candidates).slice(0, 5)
+```
+
+若秒杀商品过多导致候选不足 5 个（极端情况），有多少显示多少，不强行重复。
+这样热门推荐仍是"真实的高销量商品"，只是不与秒杀位重复。
+
+### 12.5 后端接口改动
+
+**不新增接口**，扩展现有 `GET /seckill/activities` 的返回字段（向后兼容，现有调用方忽略新字段即可）：
+
+`SeckillActivity` 增加展示字段：
+
+```java
+private String productName;   // JOIN product.name
+private String productImage;  // JOIN product.image
+private BigDecimal productPrice; // JOIN product.price
+```
+
+`SeckillActivityMapper.xml` 的 `selectActive` 改为：
+
+```sql
+SELECT a.*, p.name AS product_name, p.image AS product_image, p.price AS product_price
+FROM seckill_activity a
+JOIN product p ON p.id = a.product_id AND p.status = 1
+WHERE a.status = 1 AND a.start_time <= NOW() AND a.end_time > NOW()
+ORDER BY a.end_time ASC    -- 快结束的排前面，前端直接按返回顺序渲染
+```
+
+关键点：
+
+- `JOIN product ... AND p.status = 1`：已下架商品不进轮播，避免点了详情页却是下架状态；
+- `ORDER BY a.end_time ASC`：排序在后端做，前端拿到就是正确顺序，不重复实现；
+- 一次请求返回全部信息，**无 N+1**（前端不用按 productId 再查商品详情）。
+
+### 12.6 前端改动清单
+
+`frontend/src/views/Index.vue`：
+
+| 位置 | 改动 |
+|---|---|
+| `data()` | `bannerList` 拆成 `staticBanners`（原 3 张）+ `seckillBanners`（动态）；新增常量 `MAX_SECKILL_BANNERS = 6` |
+| `mounted()` | 新增 `loadSeckillBanners()`，与 `loadCategories/loadProducts/loadRecommendProducts` 并行调用 |
+| `methods` | `loadSeckillBanners()`：调 `/seckill/activities` → 映射成轮播项 → 截断到 6 个 → 存 `seckillBanners`；同时把秒杀商品 ID 存起来供热门推荐去重 |
+| `computed` | `banners()`：`seckillBanners.concat(staticBanners)`，模板改为遍历 `banners` |
+| 模板 | 秒杀项用 `v-if="item.seckill"` 显示角标/限量/倒计时；`el-carousel-item` 加 `@click="onBannerClick(item)"`；秒杀项跳详情页，静态项保持无跳转 |
+| `loadRecommendProducts()` | 过滤掉秒杀商品 ID 后补足 5 个 |
+| 样式 | 秒杀角标（红底白字）、限量/倒计时文字样式 |
+
+### 12.7 边界与异常处理
+
+| 场景 | 行为 |
+|---|---|
+| 没有任何进行中的活动 | `seckillBanners=[]`，只显示 3 张静态图，与当前页面完全一致 |
+| 活动已结束 | `selectActive` 自动过滤，轮播项消失；不需要运营手动撤下 |
+| 活动商品已下架 | `JOIN product p.status=1` 过滤，不进轮播 |
+| 活动商品图片为空 | `getImageUrl()` 回退到 `/images/default.jpg` |
+| 多个活动结束时间相同 | 按 `id DESC` 次级排序，保证顺序稳定（避免每次刷新乱跳） |
+| 活动超过 6 个 | 轮播只显示最早的 6 个；其余活动仍有效，可从商品详情页进入 |
+| 后端接口挂了 / 超时 | catch 后静默降级为静态图，不影响首页其它区块 |
+
+### 12.8 验证清单
+
+- [ ] 新建 1 个秒杀活动 → 首页轮播图**第一条**是秒杀商品，显示商品名/限量/倒计时；
+- [ ] 点击秒杀轮播项 → 跳到对应商品详情页，能看到秒杀卡片并可抢购；
+- [ ] 新建 3 个活动 → 轮播前 3 条全是秒杀，按结束时间从近到远排列，原 3 张静态图仍在后面；
+- [ ] 热门推荐区块仍有 5 个商品，且**不含**秒杀商品；
+- [ ] 活动结束（改 end_time 到过去）→ 轮播项自动消失，静态图恢复为首条；
+- [ ] 商品下架（status=0）→ 对应秒杀项不进轮播；
+- [ ] 后端 `/seckill/activities` 超时 → 首页其它区块正常，只显示静态图；
+- [ ] 管理端「秒杀运营」页仍正常工作（新加字段不影响它）；
+- [ ] 未登录访问首页 → 秒杀轮播正常显示（接口已放行）；
+- [ ] 容器化部署后验证：改活动 → 重建 admin dist 不需要，首页 dist 需要重建。
+
+### 12.9 明确不做
+
+- 不做独立的轮播图管理页 / `banner` 表（活动即内容，避免两套真相）；
+- 不在轮播图上直接下单（跳转详情页，复用已有秒杀卡片）；
+- 不显示 Redis 实时剩余名额（文案用"限量 N 件"，避免 DB/Redis 不一致的解释成本）；
+- 不改热门推荐的"销量前 20 随机 5"业务逻辑，只加秒杀去重过滤。

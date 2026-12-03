@@ -9,14 +9,24 @@
         <result column="end_time" property="endTime"/>
         <result column="status" property="status"/>
         <result column="create_time" property="createTime"/>
+        <!-- 首页轮播展示字段：JOIN product 带出，非表字段 -->
+        <result column="product_name" property="productName"/>
+        <result column="product_image" property="productImage"/>
+        <result column="product_price" property="productPrice"/>
     </resultMap>
 
     <select id="selectById" resultMap="BaseResultMap">
         SELECT * FROM seckill_activity WHERE id = #{id}
     </select>
 
+    <!-- 进行中的活动：JOIN 商品带出展示字段（首页轮播用），已下架商品不展示；
+         按结束时间升序（快结束的排前），id 降序作为次级排序保证稳定 -->
     <select id="selectActive" resultMap="BaseResultMap">
-        SELECT * FROM seckill_activity WHERE status = 1 AND start_time &lt;= NOW() AND end_time &gt; NOW()
+        SELECT a.*, p.name AS product_name, p.image AS product_image, p.price AS product_price
+        FROM seckill_activity a
+        JOIN product p ON p.id = a.product_id AND p.status = 1
+        WHERE a.status = 1 AND a.start_time &lt;= NOW() AND a.end_time &gt; NOW()
+        ORDER BY a.end_time ASC, a.id DESC
     </select>
 
     <insert id="insert" parameterType="com.petmall.entity.SeckillActivity" useGeneratedKeys="true" keyProperty="id">

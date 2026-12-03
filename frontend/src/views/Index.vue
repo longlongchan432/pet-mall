@@ -3,14 +3,20 @@
     <el-container>
       <el-main>
         <div class="container">
-          <!-- 轮播图 -->
+          <!-- 轮播图：秒杀活动置顶 + 静态图兜底 -->
           <div class="banner-section">
             <el-carousel :interval="4000" type="card" height="400px" indicator-position="outside">
-              <el-carousel-item v-for="(item, index) in bannerList" :key="index">
-                <div class="banner-item" :style="{ backgroundImage: `url(${item.image})` }">
+              <el-carousel-item v-for="(item, index) in banners" :key="item.key || index">
+                <div class="banner-item" :class="{ 'seckill-banner': item.seckill, 'clickable': item.productId }"
+                     :style="{ backgroundImage: `url(${item.image})` }"
+                     @click="onBannerClick(item)">
+                  <div class="seckill-tag" v-if="item.seckill">限时秒杀</div>
                   <div class="banner-content">
                     <h2>{{ item.title }}</h2>
                     <p>{{ item.description }}</p>
+                    <p v-if="item.seckill" class="seckill-meta">
+                      ¥{{ item.price }} · 限量 {{ item.stock }} 件 · 距结束 {{ item.countdown || '计算中' }}
+                    </p>
                   </div>
                 </div>
               </el-carousel-item>
@@ -136,29 +142,48 @@ export default {
       currentPage: 1,
       pageSize: 12,
       total: 0,
-      bannerList: [
+      // 静态兜底图：无秒杀活动时首页与以前完全一致
+      staticBanners: [
         {
+          key: 'static-1',
           image: require('../images/微信图片_20260118144754.jpg'),
           title: '宠旅驿站',
           description: '为您的爱宠提供最优质的服务'
         },
         {
+          key: 'static-2',
           image: require('../images/微信图片_20260118144822.jpg'),
           title: '精选商品',
           description: '品质保证，值得信赖'
         },
         {
+          key: 'static-3',
           image: require('../images/微信图片_20260118144827.jpg'),
           title: '贴心服务',
           description: '专业团队，用心呵护'
         }
-      ]
+      ],
+      seckillBanners: [],       // 进行中的秒杀活动（最多 6 个）
+      seckillProductIds: [],    // 供热门推荐去重
+      MAX_SECKILL_BANNERS: 6,
+      countdownTimer: null
+    }
+  },
+  computed: {
+    // 秒杀项在前，静态图在后；后端已按结束时间升序排好
+    banners() {
+      return this.seckillBanners.concat(this.staticBanners)
     }
   },
   mounted() {
     this.loadCategories()
     this.loadProducts()
     this.loadRecommendProducts()
+    this.loadSeckillBanners()
+    this.countdownTimer = setInterval(() => this.refreshCountdowns(), 1000)
+  },
+  beforeDestroy() {
+    if (this.countdownTimer) clearInterval(this.countdownTimer)
   },
   methods: {
     getImageUrl(imagePath) {
@@ -227,13 +252,57 @@ export default {
           params: { status: 1, size: 20, sort: 'sales_desc' }
         })
         if (res.code === 200) {
-          const list = (res.data && res.data.list) || []
+          // 过滤掉秒杀商品：避免用户在相邻两块看到同一个商品
+          const list = ((res.data && res.data.list) || [])
+            .filter(p => !this.seckillProductIds.includes(p.id))
           const shuffled = list.sort(() => 0.5 - Math.random())
           this.recommendProducts = shuffled.slice(0, 5)
         }
       } catch (e) {
         console.error(e)
       }
+    },
+    // ── 秒杀轮播 ─────────────────────────────────────────────
+    async loadSeckillBanners() {
+      try {
+        const res = await api.get('/seckill/activities')
+        if (res.code !== 200) return
+        const acts = (res.data || []).slice(0, this.MAX_SECKILL_BANNERS)
+        this.seckillProductIds = acts.map(a => a.productId)
+        this.seckillBanners = acts.map(a => ({
+          key: 'seckill-' + a.id,
+          seckill: true,
+          productId: a.productId,
+          activityId: a.id,
+          stock: a.stock,
+          price: a.productPrice,
+          image: this.getImageUrl(a.productImage),
+          title: a.productName || '限时秒杀',
+          description: '限量 ' + a.stock + ' 件',
+          endTime: a.endTime,
+          countdown: this.formatCountdown(a.endTime)
+        }))
+        // 秒杀商品确定后再刷一次热门推荐（避免 mounted 并行时去重还没数据）
+        if (acts.length) this.loadRecommendProducts()
+      } catch (e) {
+        // 接口挂了静默降级为静态图，不影响首页其它区块
+        console.warn('秒杀活动加载失败，首页只显示静态轮播图', e)
+      }
+    },
+    formatCountdown(endTime) {
+      if (!endTime) return ''
+      const ms = new Date(endTime).getTime() - Date.now()
+      if (ms <= 0) return '已结束'
+      const s = Math.floor(ms / 1000)
+      const pad = n => String(n).padStart(2, '0')
+      return pad(Math.floor(s / 3600)) + ':' + pad(Math.floor((s % 3600) / 60)) + ':' + pad(s % 60)
+    },
+    refreshCountdowns() {
+      this.seckillBanners.forEach(b => { b.countdown = this.formatCountdown(b.endTime) })
+    },
+    onBannerClick(item) {
+      // 秒杀项跳详情页抢购；静态图保持原样（无跳转）
+      if (item.productId) this.goToDetail(item.productId)
     }
   }
 }
@@ -292,6 +361,32 @@ export default {
 .banner-content p {
   font-size: 24px;
   text-shadow: 1px 1px 2px rgba(0,0,0,.5);
+}
+
+/* 秒杀轮播项 */
+.banner-item.clickable { cursor: pointer; }
+.seckill-banner::before { background: rgba(0, 0, 0, 0.42); }
+.seckill-tag {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  background: linear-gradient(135deg, #f5222d 0%, #ff7875 100%);
+  color: #fff;
+  font-size: 15px;
+  font-weight: bold;
+  padding: 6px 20px;
+  border-radius: 20px;
+  box-shadow: 0 2px 10px rgba(245, 34, 45, .5);
+  letter-spacing: 2px;
+}
+.seckill-banner .banner-content h2 { color: #fff; }
+.seckill-meta {
+  margin-top: 14px;
+  font-size: 17px !important;
+  color: #ffd666;
+  font-weight: 600;
 }
 
 /* 商品推荐样式 */
