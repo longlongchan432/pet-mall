@@ -26,7 +26,11 @@
                       <span class="seckill-tag">秒杀进行中</span>
                       <span class="seckill-countdown">距结束 {{ countdown }}</span>
                     </div>
-                    <div class="seckill-stock">秒杀名额：{{ seckill.stock }} 件</div>
+                    <div class="seckill-stock">
+                      秒杀价 <b class="seckill-price">¥{{ seckill.seckillPrice || product.price }}</b>
+                      <span v-if="seckill.seckillPrice" class="original-price">原价 ¥{{ product.price }}</span>
+                      · 名额 {{ seckill.stock }} 件
+                    </div>
                     <el-button type="danger" size="large" class="seckill-btn"
                                :loading="seckilling" @click="seckillBuy">
                       {{ seckilling ? '抢购中...' : '立即秒杀' }}
@@ -390,6 +394,8 @@ export default {
   font-size: 13px;
   margin-bottom: 12px;
 }
+.seckill-price { color: #f5222d; font-size: 18px; }
+.original-price { margin-left: 8px; color: #999; text-decoration: line-through; }
 .seckill-btn {
   width: 100%;
   border-radius: 22px;

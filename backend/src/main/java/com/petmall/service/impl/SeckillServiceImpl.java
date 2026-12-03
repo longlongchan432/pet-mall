@@ -237,6 +237,8 @@ public class SeckillServiceImpl implements SeckillService {
             OrderItem item = new OrderItem();
             item.setProductId(act.getProductId());
             item.setQuantity(1);
+            // 秒杀价（NULL 时 createOrder 自动回退到商品原价）
+            item.setOverridePrice(act.getSeckillPrice());
             order.setOrderItems(Collections.singletonList(item));
 
             try {

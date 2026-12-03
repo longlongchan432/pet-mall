@@ -35,6 +35,12 @@
           </template>
         </el-table-column>
         <el-table-column prop="stock" label="活动库存" width="100" />
+        <el-table-column label="秒杀价" width="100">
+          <template slot-scope="s">
+            <span v-if="s.row.seckillPrice" class="danger">¥{{ s.row.seckillPrice }}</span>
+            <span v-else class="muted">原价</span>
+          </template>
+        </el-table-column>
         <el-table-column label="状态" width="100">
           <template slot-scope="s">
             <el-tag :type="s.row.status === 1 ? 'success' : 'info'" size="mini">
@@ -117,6 +123,10 @@
           <el-input-number v-model="createForm.stock" :min="1" :max="createForm.productId ? (productStock(createForm.productId) || 9999) : 9999" style="width:100%" />
           <div class="form-tip" v-if="createForm.productId">该商品当前库存：{{ productStock(createForm.productId) }}</div>
         </el-form-item>
+        <el-form-item label="秒杀价">
+          <el-input-number v-model="createForm.seckillPrice" :min="0.01" :precision="2" :step="1" controls-position="right" style="width:100%" />
+          <div class="form-tip">留空则按商品原价抢购；填写后订单按此价成交</div>
+        </el-form-item>
         <el-form-item label="开始时间" required>
           <el-date-picker v-model="createForm.startTime" type="datetime" placeholder="选择开始时间"
                           value-format="yyyy-MM-ddTHH:mm:ss.SSSZZ" style="width:100%" />
@@ -151,7 +161,7 @@ export default {
       loadingProducts: false,
       createVisible: false,
       creating: false,
-      createForm: { productId: null, stock: 1, startTime: '', endTime: '' }
+      createForm: { productId: null, stock: 1, seckillPrice: null, startTime: '', endTime: '' }
     }
   },
   computed: {
@@ -218,7 +228,7 @@ export default {
         'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + '.000' +
         (d.getTimezoneOffset() === 0 ? 'Z' : (d.getTimezoneOffset() < 0 ? '+' : '-') +
           pad(Math.floor(Math.abs(d.getTimezoneOffset()) / 60)) + ':' + pad(Math.abs(d.getTimezoneOffset()) % 60))
-      this.createForm = { productId: null, stock: 1, startTime: iso(now), endTime: iso(end) }
+      this.createForm = { productId: null, stock: 1, seckillPrice: null, startTime: iso(now), endTime: iso(end) }
       this.createVisible = true
     },
     resetCreateForm () {
@@ -237,9 +247,11 @@ export default {
       }
       this.creating = true
       try {
-        const created = await api.post('/seckill/admin/create', {
+        const payload = {
           productId: f.productId, stock: f.stock, startTime: f.startTime, endTime: f.endTime
-        })
+        }
+        if (f.seckillPrice != null && f.seckillPrice > 0) payload.seckillPrice = f.seckillPrice
+        const created = await api.post('/seckill/admin/create', payload)
         if (created.code === 200) {
           const aid = created.data && created.data.id
           // 创建后立刻初始化 Redis 名额，否则前端抢购会因库存 key 不存在而失败

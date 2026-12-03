@@ -15,7 +15,7 @@
                     <h2>{{ item.title }}</h2>
                     <p>{{ item.description }}</p>
                     <p v-if="item.seckill" class="seckill-meta">
-                      ¥{{ item.price }} · 限量 {{ item.stock }} 件 · 距结束 {{ item.countdown || '计算中' }}
+                      ¥{{ item.seckillPrice || item.price }} · 限量 {{ item.stock }} 件 · 距结束 {{ item.countdown || '计算中' }}
                     </p>
                   </div>
                 </div>
@@ -279,6 +279,7 @@ export default {
           activityId: a.id,
           stock: a.stock,
           price: a.productPrice,
+          seckillPrice: a.seckillPrice,
           image: this.getImageUrl(a.productImage),
           title: a.productName || '限时秒杀',
           description: '限量 ' + a.stock + ' 件',

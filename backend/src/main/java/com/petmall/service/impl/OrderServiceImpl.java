@@ -71,8 +71,10 @@ public class OrderServiceImpl implements OrderService {
             item.setOrderNo(orderNo);
             item.setProductName(product.getName());
             item.setProductImage(product.getImage());
-            item.setPrice(product.getPrice());
-            item.setSubtotal(product.getPrice().multiply(new BigDecimal(item.getQuantity())));
+            // 秒杀价优先；普通订单 overridePrice 为 null，行为不变
+            BigDecimal unitPrice = item.getOverridePrice() != null ? item.getOverridePrice() : product.getPrice();
+            item.setPrice(unitPrice);
+            item.setSubtotal(unitPrice.multiply(new BigDecimal(item.getQuantity())));
             item.setCreateTime(new Date());
             totalAmount = totalAmount.add(item.getSubtotal());
         }

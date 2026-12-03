@@ -16,6 +16,9 @@ public class OrderItem {
     private Integer quantity;
     private BigDecimal subtotal;
     private Date createTime;
+
+    /** 瞬态：秒杀订单指定成交价，仅用于 createOrder 计算，不落 order_item 表。 */
+    private BigDecimal overridePrice;
 }
 
 

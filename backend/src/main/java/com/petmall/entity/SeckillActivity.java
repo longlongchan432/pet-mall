@@ -9,6 +9,7 @@ public class SeckillActivity {
     private Long id;
     private Long productId;
     private Integer stock;
+    private BigDecimal seckillPrice;  // 秒杀价（NULL 表示按商品原价，兼容已有活动）
     private Date startTime;
     private Date endTime;
     private Integer status;   // 0未开始 1进行中 2已结束

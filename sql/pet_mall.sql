@@ -259,6 +259,7 @@ CREATE TABLE `seckill_activity` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `product_id` bigint NOT NULL COMMENT '秒杀商品ID',
   `stock` int NOT NULL COMMENT '活动库存',
+  `seckill_price` decimal(10,2) DEFAULT NULL COMMENT '秒杀价（NULL=按原价）',
   `start_time` datetime NOT NULL,
   `end_time` datetime NOT NULL,
   `status` tinyint DEFAULT '0' COMMENT '0未开始 1进行中 2已结束',
