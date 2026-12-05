@@ -1,0 +1,46 @@
+========================================
+宠旅驿站 · 虚拟机六容器启动说明
+========================================
+
+【日常启动（容器还在，只是 Exited）】
+
+    cd /opt/pet-mall && docker compose start
+
+验证：
+
+    docker compose ps          # 六行全显示 Up 即成功
+
+说明：
+- cpolar 已设置开机自启（systemctl is-enabled cpolar = enabled），
+  不用手动开；支付宝沙箱回调靠它把公网请求转到本机 8080。
+- 容器是 stop 停下来的（不是 down 删除），所以 start 直接拉起，
+  镜像和数据卷都复用，几秒钟完成。
+
+【什么时候用 up -d 而不是 start】
+
+    cd /opt/pet-mall && docker compose up -d
+
+用在：容器被 docker compose down 删掉了、或者改了 docker-compose.yml /
+环境变量 / Dockerfile 需要重建时用。会重新创建并启动容器。
+
+【停止（只停不删）】
+
+    cd /opt/pet-mall && docker compose stop
+
+注意：不要用 docker compose down —— 那个会删除容器（虽然不删数据，
+但下次得用 up -d 重建，多一步）。
+
+【宿主机依赖】
+
+- /srv/petmall/upload/ ：67 张图片，后端容器写、前端两个 nginx 只读。
+  这是共享目录，不是服务，别删。
+- 原生 nginx（80 端口）：容器化后已不再需要（图片由容器自己的 nginx
+  从共享目录直出）。它和 3 个原生 Redis（6379/6380/6381）是别的项目的，
+  没动过，也不用管。
+
+【完整启动顺序（每次开虚拟机）】
+
+    1. cpolar       —— 已开机自启，无需操作
+    2. 六个容器     —— cd /opt/pet-mall && docker compose start
+    3. 打开浏览器   —— http://192.168.100.129:8081 （商城）
+                       http://192.168.100.129:8083 （后台）

@@ -1,34 +1,46 @@
 # 宠旅驿站 - 宠物用品电商系统
 
-一个集「用户商城 + 商家管理 + 人工审核 + AI 导购」于一体的宠物用品电商平台，采用前后端分离架构，4 个后端服务共享 1 个 MySQL 数据库。
+一个集「用户商城 + 商家管理 + 人工审核 + AI 导购 + 秒杀」于一体的宠物用品电商平台。本地开发是前后端分离四服务；**部署形态是 Ubuntu 虚拟机上的六个 Docker 容器**（四端 + MySQL + Redis），一键启动。
 
 ## 架构总览
 
 ```
-┌─────────────┐  ┌─────────────┐  ┌──────────────┐  ┌────────────┐
-│  前端商城    │  │  后台管理    │  │  AI 导购服务 │  │  后端 API  │
-│  Vue 2.6    │  │  Vue 2.6    │  │  FastAPI     │  │  Spring    │
-│  :8081      │  │  :8083      │  │  :8082       │  │  Boot      │
-└──────┬──────┘  └──────┬──────┘  └──────┬───────┘  │  :8080   │
-       │                │                │          └────┬─────┘
-       └────────────────┴────────────────┴───────────────┘
-                                              │
-                                        ┌─────▼─────┐
-                                        │  MySQL 8  │
-                                        │ pet_mall  │
-                                        └───────────┘
+                        浏览器（用户）
+                              │
+                ┌─────────────┴─────────────┐
+                │  192.168.100.129           │
+                │  ┌────────┐ ┌────────┐    │
+                │  │商城:8081│ │后台:8083│    │
+                │  │nginx   │ │nginx   │    │
+                │  └───┬────┘ └───┬────┘    │
+                │      │ /api /ai │          │
+                │  ┌───▼────┐ ┌───▼────┐    │
+                │  │后端:8080│ │AI:8082 │    │
+                │  │Spring  │ │FastAPI │    │
+                │  └───┬────┘ └───┬────┘    │
+                │      │          │          │
+                │  ┌───▼────┐ ┌───▼────┐    │
+                │  │MySQL 8 │ │Redis 7 │    │
+                │  │数据卷  │ │AOF限流 │    │
+                │  └────────┘ └────────┘    │
+                └───────────────────────────┘
+                         │         │
+                  /srv/petmall  cpolar（systemd，开机自启）
+                  /upload 共享    └→ 公网回调 → 支付宝沙箱
+                  （容器直出）
 ```
 
-| 服务 | 技术栈 | 端口 | 说明 |
+| 容器 | 技术栈 | 端口 | 说明 |
 |------|--------|------|------|
-| 后端 API | Java Spring Boot 2.7.18 + JDK 1.8 | 8080 | RESTful 业务接口，context-path `/api` |
-| 前端商城 | Vue 2.6 + Element UI + Vuex | 8081 | 面向消费者（C 端）的购物商城 |
-| 后台管理 | Vue 2.6 + Element UI + ECharts | 8083 | 面向商家和平台管理员 |
-| AI 导购 | Python FastAPI + DeepSeek LLM | 8082 | 基于 Function Calling 的智能推荐对话 |
-| 数据库 | MySQL 8 | 3306 | 共享 pet_mall 数据库 |
-| 图片文件服务器 | Ubuntu 26.04 + nginx | 虚拟机上 80 | 上传图存这里：后端 SFTP 写，nginx 直出 `/upload/`；URL 仍是相对路径 `/upload/<uuid>.png` |
+| `petmall-backend` | Spring Boot 2.7.18 / JRE8 | 8080 | RESTful 业务接口，context-path `/api`；镜像里是**本地打好的 jar** |
+| `petmall-web` | Vue2 构建产物 + nginx | 8081 | 商城端；转发 `/api`、`/ai`，并从共享目录直出 `/upload/` |
+| `petmall-admin` | Vue2 构建产物 + nginx | 8083 | 后台端；转发 `/api`、`/ai`（管理员 AI 用量页） |
+| `petmall-ai` | FastAPI + DeepSeek LLM | 8082 | Function Calling 智能推荐；Redis 对话限流与用量统计 |
+| `petmall-mysql` | MySQL 8 | 不发布 | 数据卷持久化，共享 `pet_mall` 库 |
+| `petmall-redis` | Redis 7（AOF，256MB） | 不发布 | AI 限流 + 秒杀预扣/队列；key 前缀 `petmall:ai:*` 与 `petmall:seckill:*` 隔离 |
 
-> 文件服务器是可选依赖：`FILE_STORAGE_TYPE=local` 时图片存本机 `petmall/upload/`，其余服务照常跑（见「快速启动 · 后端 API」）。
+> 宿主机只需两个外部依赖：`/srv/petmall/upload/` 共享目录（67 张图片，容器读写）和 **cpolar**（已开机自启，支付宝回调用）。原生 nginx 和 3 个原生 Redis 是其它项目的，容器化后本项目不再依赖。
+> 本地开发不跑容器时，见「快速启动」一节。
 
 ## 功能清单
 
@@ -37,7 +49,8 @@
 | 功能 | 说明 |
 |------|------|
 | 用户认证 | 注册 / 登录 / JWT Token |
-| 商品浏览 | 首页、分类筛选、商品详情、搜索 |
+| 商品浏览 | 首页轮播（秒杀商品置顶）、分类筛选、商品详情、搜索 |
+| 秒杀抢购 | 商品页秒杀卡片：Redis 预扣 → 异步落库 → 轮询结果；支持秒杀价、限量、倒计时、一人一单 |
 | 购物车 | 添加商品、修改数量、删除、清空 |
 | 下单购买 | 两种支付方式：**账户余额**（充值→审核→支付）与 **支付宝沙箱**（电脑网站支付，跳转收银台） |
 | 订单管理 | 订单列表、详情、物流跟踪 |
@@ -58,7 +71,7 @@
 |------|------|
 | 充值审核 | 审核用户充值申请（通过/拒绝） |
 | 评价审核 | 审核用户评价（通过/拒绝） |
-| 秒杀运营 | 秒杀活动监控、对账差异、DLQ 死信处理（管理员） |
+| 秒杀运营 | 新建活动（商品/库存/秒杀价/时间）、初始化 Redis 名额、监控队列、对账差异、DLQ 死信处理 |
 | 用户管理 | 查看所有用户列表 |
 | 商家管理 | 查看商家列表 |
 | 商品管理 | 全平台商品查看 |
@@ -100,6 +113,24 @@ mysql -u root -p < sql/petmall.sql
 | `pet_profile` | 宠物档案（AI 推荐数据） |
 
 ## 快速启动
+
+### 方式 A：虚拟机容器（推荐，生产形态）
+
+平时服务都停在 Exited 状态，开虚拟机后一条命令拉起六个：
+
+```bash
+cd /opt/pet-mall && docker compose start
+docker compose ps    # 六行全 Up 即成功
+```
+
+- cpolar 已开机自启，不用手动开（支付宝沙箱回调靠它）。
+- 容器被 `down` 删掉、或改了配置/代码需要重建时，用 `docker compose up -d`。
+- 停止用 `docker compose stop`（**别用 `down`**，那个会删容器）。
+- 详细命令与宿主机依赖见 `一键启动脚本/启动六个petmall前缀的容器.txt`。
+
+访问：商城 http://192.168.100.129:8081 ｜ 后台 http://192.168.100.129:8083
+
+### 方式 B：本机开发（不跑容器）
 
 ### 前置条件
 
@@ -222,15 +253,23 @@ uvicorn main:app --host 127.0.0.1 --port 8082 --reload   # 本地开发仅监听
 
 ## 容器化部署（Ubuntu 虚拟机）
 
-四端 + MySQL 用 Docker Compose 一次起在同一台 Ubuntu 机器上，端口与本地开发完全一致（8081/8083/8080/8082）。
-同机部署时图片走共享目录 `/srv/petmall/upload`（不再需要 SFTP），老图与数据库里的相对路径都不用改。
+**当前状态：已上线**。六容器（四端 + MySQL + Redis）跑在 `192.168.100.129`，数据走路线 B（从 Windows MySQL dump 迁入，167 商品 / 122 评价 / 55 订单）。
+
+架构原则：**构建在本机做，容器只运行**——后端 jar 由 `mvn package` 打出、前端 dist 由 `npm run build` 打出，COPY 进只含 JRE/nginx 的镜像；不在容器里跑 Maven/npm（4G 内存扛不住，构建从十几分钟缩到秒级）。只有 AI 容器还在容器里 `pip install`（有清华源，约 30 秒）。
 
 ```bash
-cp .env.example .env      # 填 DEEPSEEK_API_KEY
-docker compose up -d --build
+# Windows 本机：打产物
+(cd backend && mvn -q package -DskipTests)
+(cd frontend && npm run build)
+(cd admin && npm run build)
+
+# 传到虚拟机 /opt/pet-mall/ 对应目录后：
+cd /opt/pet-mall && docker compose up -d --build
 ```
 
-完整步骤、验收清单与 22 条已预判的坑 → [docs/docker-deploy-ubuntu-v1.md](docs/docker-deploy-ubuntu-v1.md)
+图片走共享目录 `/srv/petmall/upload`：后端容器写、两个前端 nginx 只读直出，原生 nginx 已不再需要。cpolar 已开机自启，`CpolarNotifyUpdater` 每 30 秒读日志自动更新 `notify_url`，域名变化不用手改配置；还有定时查单兜底（30 秒）。
+
+完整步骤、验收清单、实际踩坑与 25 条排障 → [docs/docker-deploy-ubuntu-v1.md](docs/docker-deploy-ubuntu-v1.md)
 
 ## 种子账号（示例，仅本地演示用）
 
@@ -318,16 +357,33 @@ AI 服务采用三重防编造机制：
 | 退款不区分渠道，支付宝订单的钱退进平台余额 | 按 `payment_method` 分流：余额退回余额，支付宝调 `alipay.trade.refund`；无 `trade_no` 的历史脏数据不动钱只改状态 |
 | 同一订单两条支付记录（待支付 + 已支付），退款与关单不知道该认哪条 | `payment` 加 `uk_order_id`；余额支付复用并更新已有记录；付完调 `alipay.trade.close` 关掉待支付单 |
 | 订单不该收款时回调返回 `failure`，支付宝重试 8 次后钱留在第三方 | 回调统一返回 `success`；异常落 `payment_anomaly` 并尝试自动原路退款，失败留 `handled=0` 待人工 |
+| cpolar 免费版域名重启会变，支付宝回调发到旧地址 | 三层保障：① `CpolarNotifyUpdater` 每 30s 读日志自动更新 `notify_url`（不写配置、不重启）；② 前端轮询查单；③ 后端每 30s 定时查单兜底。域名变化不影响资金正确性 |
+| 秒杀并发下 1900 个"已抢完"的请求走完整链路（DB + 写 claim + 回滚），P99 7.6s | 接口层快速拒绝：claim 存在 / 库存 ≤0 只读 Redis 直接返回，不碰 DB、不写 key；活动信息也缓存到 Redis。QPS 213.9→481.6，成功请求 P99 2.700s→1.878s |
+| 2000 并发 Tomcat 默认 200 线程排队 | `server.tomcat.threads.max` 200→400，QPS 再升到 522~537、成功请求 P50 1.003s→0.42s；网关层前置拒绝不做（nginx 不知业务状态，粗粒度限流会误伤真实抢购者） |
+| 秒杀超卖 / 一人一单 / 消息丢失 | 三层幂等：`claim.putIfAbsent`（接口）→ `result` 终态（消息）→ `uk_user_activity`（DB）；Redis Stream 消费组 + XAUTOCLAIM + Lua 原子回滚；DLQ 死信 + 定时对账 |
 
 验证结果：8 个并发请求抢 1 件库存 → 成功 1 / 失败 7，库存未变负；回退订单创建时间 → 订单自动转为已取消且库存回补；`.txt` 与伪装成 `.png` 的文本被拒，真实图片正常上传；真图上传后本地目录不增、远端出现该文件、nginx 取回 md5 一致，6MB 图返回友好提示，远端不可达返回友好提示且不落本地；商家真实链路（带 token 经 `:8083` 代理 `POST /api/file/upload`）返回 200，新旧图片经 `:8081`/`:8083` 代理均为 200 `image/png`。**教训**：验证要照用户真实点击路径跑（上传接口走 dev 代理、图片走组件拼出来的 URL），只 curl 自己改的那条路会漏掉代理抢路和组件硬编码域名这两类回归。
 
-回归测试共 25 条，纯 Mockito 不连库，运行 `cd backend && mvn test`：
+回归测试共 **46 条**，纯 Mockito 不连库，运行 `cd backend && mvn test`：
 
 | 测试类 | 用例数 | 覆盖 |
 |---|---|---|
-| `OrderServiceImplTest` | 13 | 超卖并发、超时取消互斥、退款金额与渠道（余额 / 支付宝 / 无 trade_no）、一单一条支付记录、第三方支付方式拦截、回调异常与幂等 |
+| `OrderServiceImplTest` | 16 | 超卖并发、超时取消互斥、退款金额与渠道、一单一条支付记录、第三方支付拦截、回调异常与幂等、支付宝定时查单兜底 |
 | `PetProfileServiceImplTest` | 8 | 首只自动为主宠物、设主清旧、无主补位、删主补位、名字归一化 |
+| `SeckillServiceImplTest` | 12 | 一人一单、抢空回滚、入队失败回滚、异步消费幂等、落库失败进 DLQ、快速拒绝 |
+| `SeckillOpsServiceImplTest` | 4 | 对账差异检测、无差异、未初始化跳过、监控统计 |
+| `CpolarNotifyUpdaterTest` | 2 | 真实日志样本解析、域名变化检测 |
 | `ImageStoreTest` | 4 | 后缀白名单与文件头校验 |
+
+### 秒杀压测数据（2000 并发抢 100 件）
+
+| 版本 | QPS | 成功请求 P99 | 失败请求 P99 | 说明 |
+|---|---|---|---|---|
+| 基线（同步落库） | 213.9 | 2.700s | 7.615s | 失败请求走完整链路 |
+| + 快速拒绝 | 481.6 | **1.878s** | 2.633s | 不合规请求只读 Redis 直接返回 |
+| + Tomcat 400 线程 | 522~537 | 1.0~2.2s（波动） | 1.9~2.1s | P50 稳定 0.42s，QPS +10% |
+
+数据归档在 `jmx/result-2000-*.txt`；设计、压测门禁与技术决策 QA 见 [docs/seckill-design-v1.md](docs/seckill-design-v1.md)。
 
 ## 目录结构
 
@@ -360,9 +416,21 @@ AI 服务采用三重防编造机制：
 │   ├── agent.py          # Function Calling 推理引擎
 │   ├── main.py           # FastAPI 入口 + SSE 流式
 │   ├── mall_tools.py     # 商城工具定义 + Schema
+│   ├── ratelimit.py      # Redis 对话限流与用量统计
 │   └── config.py         # 环境变量
-├── sql/                  # 数据库
-│   └── petmall.sql       # 建表 + 种子数据
+├── docker-compose.yml    # 六容器编排（四端 + MySQL + Redis）
+├── docker/redis/         # Redis 独立部署配置（历史参考）
+├── jmx/                  # 秒杀压测脚本与三轮结果数据
+├── docs/
+│   ├── seckill-design-v1.md              # 秒杀架构设计 + 压测门禁 + 技术决策 QA
+│   ├── docker-deploy-ubuntu-v1.md        # 容器化部署与排障（25 条坑）
+│   ├── known-issues-v1.md                # 8 项已修复问题记录
+│   ├── TODO.md                           # 待办与完成状态
+│   └── perf/                             # P1/P2/P3/端到端验收报告
+├── 一键启动脚本/         # Windows 本机开发四端 + 虚拟机容器启动说明
+│   └── 启动六个petmall前缀的容器.txt
+├── sql/
+│   └── pet_mall.sql      # 建表 + 种子数据（含秒杀与支付异常表）
 └── README.md
 ```
 
