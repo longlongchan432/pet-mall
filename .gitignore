@@ -22,6 +22,9 @@ jmeter.log
 jmx/*.csv
 jmx/*.jtl
 
+# 设计与排障文档：给自己看的，不入库
+docs/
+
 # 编辑器
 .vscode/
 
