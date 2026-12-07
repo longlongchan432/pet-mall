@@ -59,17 +59,18 @@
           <el-radio-group v-model="payForm.paymentMethod" style="display: block;">
             <div class="pay-option"><el-radio :label="4" :disabled="!userBalance || userBalance < payableAmount()">余额支付 (¥{{ (userBalance || 0).toFixed(2) }})</el-radio></div>
             <div class="pay-option"><el-radio :label="1">支付宝（沙箱）</el-radio></div>
+            <div class="pay-option"><el-radio :label="5">银联（测试环境）</el-radio></div>
           </el-radio-group>
           <el-select
             v-model="selectedCouponId"
             clearable
-            :disabled="payForm.paymentMethod === 1"
+            :disabled="payForm.paymentMethod === 1 || payForm.paymentMethod === 5"
             placeholder="选择优惠券（可选）"
             style="width: 100%; margin-top: 8px;"
           >
             <el-option v-for="c in myCoupons" :key="c.id" :value="c.id" :label="couponLabel(c)"></el-option>
           </el-select>
-          <p v-if="payForm.paymentMethod === 1" class="pay-tip">支付宝支付暂不支持优惠券，金额为订单原价</p>
+          <p v-if="payForm.paymentMethod === 1 || payForm.paymentMethod === 5" class="pay-tip">第三方支付暂不支持优惠券，金额为订单原价</p>
           <p class="pay-total">订单金额：¥{{ (payForm.orderAmount || 0).toFixed(2) }}<span v-if="selectedCouponId !== null">，券后应付：<b>¥{{ payableAmount().toFixed(2) }}</b></span></p>
           <span slot="footer">
             <el-button @click="payDialogVisible = false">取消</el-button>
@@ -319,6 +320,9 @@ export default {
       } else if (this.payForm.paymentMethod === 1) {
         // 支付宝沙箱：新窗口打开收银台，然后轮询查单
         await this.openAlipay()
+      } else if (this.payForm.paymentMethod === 5) {
+        // 银联测试环境：同上
+        await this.openUnionpay()
       } else {
         await this.doPay()
       }
@@ -342,6 +346,27 @@ export default {
         }
       } catch (e) {
         this.$message.error(e.message || '发起支付宝支付失败')
+      }
+    },
+    // 打开银联收银台：后端返回自动提交的 form HTML
+    async openUnionpay() {
+      try {
+        const res = await api.post(`/pay/unionpay/${this.payForm.orderId}`)
+        if (res.code === 200 && res.data) {
+          this.payDialogVisible = false
+          const w = window.open('', '_blank')
+          if (!w) {
+            this.$message.error('浏览器拦截了弹窗，请允许后重试')
+            return
+          }
+          w.document.open()
+          w.document.write(res.data)
+          w.document.close()
+          this.$message.info('已打开银联测试收银台，付款后会自动刷新订单')
+          this.pollPayStatus(this.payForm.orderNo)
+        }
+      } catch (e) {
+        this.$message.error(e.message || '发起银联支付失败')
       }
     },
     // 轮询本地/查单状态：支付完成后自动刷新列表（最多约 2 分钟）
