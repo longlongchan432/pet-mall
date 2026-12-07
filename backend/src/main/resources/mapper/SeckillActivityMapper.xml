@@ -38,4 +38,17 @@
     <update id="updateStatus">
         UPDATE seckill_activity SET status = #{status} WHERE id = #{id}
     </update>
+
+    <!-- §15 编辑活动：只更新传入字段 -->
+    <update id="updateSelective" parameterType="com.petmall.entity.SeckillActivity">
+        UPDATE seckill_activity
+        <set>
+            <if test="stock != null">stock = #{stock},</if>
+            <if test="seckillPrice != null">seckill_price = #{seckillPrice},</if>
+            <if test="startTime != null">start_time = #{startTime},</if>
+            <if test="endTime != null">end_time = #{endTime},</if>
+            <if test="status != null">status = #{status},</if>
+        </set>
+        WHERE id = #{id}
+    </update>
 </mapper>

@@ -53,9 +53,12 @@
             {{ fmtTime(s.row.startTime) }} ~ {{ fmtTime(s.row.endTime) }}
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120">
+        <el-table-column label="操作" width="240">
           <template slot-scope="s">
-            <el-button size="mini" type="primary" @click="initActivity(s.row)">初始化库存</el-button>
+            <el-button v-if="s.row.status === 0 || s.row.status === 1" size="mini" type="primary" @click="openEdit(s.row)">编辑</el-button>
+            <el-button v-if="s.row.status === 0" size="mini" @click="initActivity(s.row)">初始化</el-button>
+            <el-button v-if="s.row.status === 0 || s.row.status === 1" size="mini" type="danger" @click="cancelActivity(s.row)">取消</el-button>
+            <el-tag v-if="s.row.status === 2" size="mini">已结束</el-tag>
           </template>
         </el-table-column>
       </el-table>
@@ -141,6 +144,40 @@
         <el-button size="small" type="primary" :loading="creating" @click="submitCreate">创建并初始化</el-button>
       </div>
     </el-dialog>
+
+    <!-- 编辑秒杀活动 -->
+    <el-dialog title="编辑秒杀活动" :visible.sync="editVisible" width="560px">
+      <el-form :model="editForm" label-width="100px" size="small">
+        <el-form-item label="秒杀商品">
+          <el-input :value="productName(editForm.productId) + ' (#' + editForm.productId + ')'" disabled></el-input>
+          <div class="form-tip">商品不可修改；需要换商品请取消后重建</div>
+        </el-form-item>
+        <el-form-item label="开始时间">
+          <el-date-picker v-model="editForm.startTime" type="datetime" placeholder="选择开始时间"
+                          value-format="yyyy-MM-ddTHH:mm:ss.SSSZZ" style="width:100%"
+                          :disabled="editRunning" />
+          <div class="form-tip" v-if="editRunning">进行中的活动不可修改开始时间</div>
+        </el-form-item>
+        <el-form-item label="结束时间">
+          <el-date-picker v-model="editForm.endTime" type="datetime" placeholder="选择结束时间"
+                          value-format="yyyy-MM-ddTHH:mm:ss.SSSZZ" style="width:100%" />
+        </el-form-item>
+        <el-form-item label="秒杀价">
+          <el-input-number v-model="editForm.seckillPrice" :min="0.01" :precision="2" :step="1"
+                           controls-position="right" style="width:100%" :disabled="editRunning" />
+          <div class="form-tip" v-if="editRunning">进行中的活动不可改价（涉及已下单资金）</div>
+        </el-form-item>
+        <el-form-item label="活动库存">
+          <el-input-number v-model="editForm.stock" :min="editRunning ? editOriginalStock : 1"
+                           :max="productStock(editForm.productId) || 9999" style="width:100%" />
+          <div class="form-tip" v-if="editRunning">进行中只能增加（当前 {{ editOriginalStock }}），不能减少</div>
+        </el-form-item>
+      </el-form>
+      <div slot="footer">
+        <el-button size="small" @click="editVisible = false">取消</el-button>
+        <el-button size="small" type="primary" :loading="saving" @click="submitEdit">保存</el-button>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -161,7 +198,13 @@ export default {
       loadingProducts: false,
       createVisible: false,
       creating: false,
-      createForm: { productId: null, stock: 1, seckillPrice: null, startTime: '', endTime: '' }
+      createForm: { productId: null, stock: 1, seckillPrice: null, startTime: '', endTime: '' },
+      // §15 编辑/取消
+      editVisible: false,
+      saving: false,
+      editRunning: false,
+      editOriginalStock: 0,
+      editForm: { id: null, productId: null, stock: 0, seckillPrice: null, startTime: '', endTime: '' }
     }
   },
   computed: {
@@ -287,6 +330,65 @@ export default {
     async handleReconcile (id) {
       const r = await api.put('/seckill/admin/reconcile/list/' + id + '?status=2')
       if (r.code === 200) { this.$message.success('已忽略'); await this.loadAll() }
+    },
+    // ── §15 编辑 / 取消 ────────────────────────────────────────
+    openEdit (row) {
+      this.editRunning = row.status === 1
+      this.editOriginalStock = row.stock
+      // 后端 multiple 时间格式兼容：直接回填（element 的 value-format 就是 ISO 带偏移）
+      this.editForm = {
+        id: row.id, productId: row.productId, stock: row.stock,
+        seckillPrice: row.seckillPrice,
+        startTime: this.toPickerValue(row.startTime),
+        endTime: this.toPickerValue(row.endTime)
+      }
+      this.editVisible = true
+    },
+    toPickerValue (v) {
+      if (!v) return ''
+      // 后端返回 "2026-12-07T10:00:00.000+00:00"，element 需要同样的格式
+      const d = new Date(v)
+      if (isNaN(d.getTime())) return ''
+      const pad = n => String(n).padStart(2, '0')
+      const off = -d.getTimezoneOffset()
+      return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+        'T' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + '.000' +
+        (off === 0 ? 'Z' : (off > 0 ? '+' : '-') + pad(Math.floor(off / 60)) + ':' + pad(off % 60))
+    },
+    async submitEdit () {
+      const f = this.editForm
+      if (!f.endTime) { this.$message.warning('请选择结束时间'); return }
+      if (new Date(f.endTime) <= new Date(f.startTime)) { this.$message.warning('结束时间必须晚于开始时间'); return }
+      if (f.stock < (this.editRunning ? this.editOriginalStock : 1)) {
+        this.$message.warning(this.editRunning ? '进行中只能增加库存' : '活动库存至少 1 件'); return
+      }
+      this.saving = true
+      try {
+        const payload = { endTime: f.endTime, stock: f.stock }
+        if (!this.editRunning) {
+          payload.startTime = f.startTime
+          if (f.seckillPrice != null) payload.seckillPrice = f.seckillPrice
+        }
+        const r = await api.put('/seckill/admin/' + f.id, payload)
+        if (r.code === 200) {
+          this.$message.success('活动已更新')
+          this.editVisible = false
+          await this.loadAll()
+        } else this.$message.error(r.message || '保存失败')
+      } catch (e) { this.$message.error(e.message || '保存失败') } finally { this.saving = false }
+    },
+    async cancelActivity (row) {
+      try {
+        await this.$confirm(
+          '确定取消「' + this.productName(row.productId) + '」的秒杀活动吗？取消后不再接受新抢购，已有订单照常流转。',
+          '取消活动', { type: 'warning', confirmButtonText: '确定取消', cancelButtonText: '再想想' }
+        )
+      } catch (e) { return }
+      const r = await api.post('/seckill/admin/' + row.id + '/cancel')
+      if (r.code === 200) {
+        this.$message.success('活动已取消')
+        await this.loadAll()
+      } else this.$message.error(r.message || '取消失败')
     },
     fmtTime (t) { return t ? String(t).replace('T', ' ').substring(0, 16) : '-' }
   }

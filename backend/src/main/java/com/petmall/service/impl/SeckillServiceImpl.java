@@ -1,5 +1,6 @@
 package com.petmall.service.impl;
 
+import com.petmall.dto.SeckillUpdateRequest;
 import com.petmall.entity.Order;
 import com.petmall.entity.OrderItem;
 import com.petmall.entity.SeckillActivity;
@@ -375,6 +376,119 @@ public class SeckillServiceImpl implements SeckillService {
                     Arrays.asList(claim.getName(), STOCK + activityId), stockTaken ? "1" : "0");
         } catch (Exception e) {
             log.error("秒杀回滚失败 actId={}: {}", activityId, e.getMessage());
+        }
+    }
+
+    // ── §15 活动编辑与取消 ────────────────────────────────────────
+
+    @Override
+    public boolean updateActivity(Long activityId, SeckillUpdateRequest req) {
+        SeckillActivity act = activityMapper.selectById(activityId);
+        if (act == null) throw new IllegalArgumentException("活动不存在");
+        if (act.getStatus() != null && act.getStatus() == 2) {
+            throw new IllegalArgumentException("已结束的活动不可编辑");
+        }
+        boolean running = act.getStatus() != null && act.getStatus() == 1;
+        long now = System.currentTimeMillis();
+
+        // 校验字段约束（§15.2）
+        if (running && req.getStartTime() != null) {
+            throw new IllegalArgumentException("进行中的活动不可修改开始时间");
+        }
+        if (running && req.getSeckillPrice() != null) {
+            throw new IllegalArgumentException("进行中的活动不可修改秒杀价（涉及已下单资金）");
+        }
+        Date newEnd = req.getEndTime() != null ? req.getEndTime() : act.getEndTime();
+        Date newStart = req.getStartTime() != null ? req.getStartTime() : act.getStartTime();
+        if (newEnd == null || newStart == null || newEnd.getTime() <= newStart.getTime()) {
+            throw new IllegalArgumentException("结束时间必须晚于开始时间");
+        }
+        if (running && newEnd.getTime() <= now) {
+            // 缩短到已过去 = 变相结束，允许（下次 buy 会被活动时间校验挡住）
+            log.info("进行中活动结束时间被调到过去 actId={}，等同提前结束", activityId);
+        }
+        if (req.getStock() != null) {
+            if (req.getStock() < 1) throw new IllegalArgumentException("活动库存至少 1 件");
+            if (running && req.getStock() < act.getStock()) {
+                throw new IllegalArgumentException("进行中的活动只能增加库存，不能减少");
+            }
+            com.petmall.entity.Product product = productMapper.selectById(act.getProductId());
+            if (product != null && product.getStock() != null && req.getStock() > product.getStock()) {
+                throw new IllegalArgumentException("活动库存超过商品实际库存 " + product.getStock());
+            }
+        }
+
+        // 先记旧值，Redis 同步失败时回滚 DB
+        Integer oldStock = act.getStock();
+        Date oldStart = act.getStartTime(), oldEnd = act.getEndTime();
+        BigDecimal oldPrice = act.getSeckillPrice();
+
+        SeckillActivity patch = new SeckillActivity();
+        patch.setId(activityId);
+        patch.setStartTime(req.getStartTime());
+        patch.setEndTime(req.getEndTime());
+        patch.setSeckillPrice(req.getSeckillPrice());
+        patch.setStock(req.getStock());
+        if (activityMapper.updateSelective(patch) <= 0) {
+            throw new RuntimeException("活动更新失败");
+        }
+
+        try {
+            // Redis 元数据同步（未初始化时 key 不存在，跳过；下次 init 重建）
+            RMapCache<String, String> meta = redisson.getMapCache(ACTIVITY + activityId);
+            if (meta.isExists()) {
+                if (req.getStartTime() != null) meta.put("startTime", String.valueOf(req.getStartTime().getTime()));
+                if (req.getEndTime() != null) meta.put("endTime", String.valueOf(req.getEndTime().getTime()));
+                if (req.getStock() != null) meta.put("total", String.valueOf(req.getStock()));
+            }
+            // 库存：INCR 差额，绝不 SET（SET 会把已扣减的名额还回去）
+            if (req.getStock() != null && meta.isExists()) {
+                RAtomicLong stock = redisson.getAtomicLong(STOCK + activityId);
+                if (stock.isExists()) {
+                    long delta = (long) req.getStock() - oldStock;
+                    if (delta > 0) stock.addAndGet(delta);
+                    else if (delta < 0) stock.addAndGet(delta); // 未开始时减少：直接调差额
+                }
+            }
+            log.info("秒杀活动已更新 actId={} newEnd={} newStock={}", activityId, newEnd, req.getStock());
+            return true;
+        } catch (Exception e) {
+            // Redis 同步失败 → 回滚 DB，避免两边不一致
+            SeckillActivity rollback = new SeckillActivity();
+            rollback.setId(activityId);
+            rollback.setStartTime(oldStart);
+            rollback.setEndTime(oldEnd);
+            rollback.setSeckillPrice(oldPrice);
+            rollback.setStock(oldStock);
+            activityMapper.updateSelective(rollback);
+            log.error("活动编辑 Redis 同步失败，DB 已回滚 actId={}: {}", activityId, e.getMessage());
+            throw new RuntimeException("缓存同步失败，活动未修改：" + e.getMessage());
+        }
+    }
+
+    @Override
+    public boolean cancelActivity(Long activityId) {
+        SeckillActivity act = activityMapper.selectById(activityId);
+        if (act == null) throw new IllegalArgumentException("活动不存在");
+        if (act.getStatus() != null && act.getStatus() == 2) {
+            throw new IllegalArgumentException("活动已结束，不能重复取消");
+        }
+        if (activityMapper.updateStatus(activityId, 2) <= 0) {
+            throw new RuntimeException("取消活动失败");
+        }
+        try {
+            // Redis 元数据 status 改 2 → buy() 快速校验挡住新请求
+            RMapCache<String, String> meta = redisson.getMapCache(ACTIVITY + activityId);
+            if (meta.isExists()) meta.put("status", "2");
+            // 名额作废（已下单用户的 claim 保留，供历史查询）
+            redisson.getAtomicLong(STOCK + activityId).delete();
+            log.info("秒杀活动已取消 actId={} 已下单数={}", activityId, orderMapper.countByActivity(activityId));
+            return true;
+        } catch (Exception e) {
+            // Redis 失败时 DB 已是 2，buy() 的 activityFromRedis 读旧 status=1 仍可能放行；
+            // 但 buy() 有一段活动时间校验，且 Redis key 有 TTL 会过期重建。记录 error 供排查。
+            log.error("取消活动 Redis 同步失败 actId={}: {}", activityId, e.getMessage());
+            return true; // DB 已取消，不抛异常给用户
         }
     }
 

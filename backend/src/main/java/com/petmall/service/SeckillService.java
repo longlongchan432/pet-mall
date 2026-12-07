@@ -1,5 +1,6 @@
 package com.petmall.service;
 
+import com.petmall.dto.SeckillUpdateRequest;
 import java.util.Map;
 
 /** 秒杀服务：Redis 原子抢占 + 库存预扣 + Redis Stream 异步落库。 */
@@ -20,4 +21,10 @@ public interface SeckillService {
      * @return 本轮成功落库的消息数
      */
     int consumePendingOrders();
+
+    /** §15 编辑活动：校验字段约束 + DB 更新 + Redis 缓存同步（失败回滚 DB）。 */
+    boolean updateActivity(Long activityId, SeckillUpdateRequest req);
+
+    /** §15 取消活动：status=2 + 删 Redis 名额，已产生订单不回滚。 */
+    boolean cancelActivity(Long activityId);
 }

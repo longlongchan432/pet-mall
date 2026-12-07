@@ -1,6 +1,7 @@
 package com.petmall.controller;
 
 import com.petmall.common.Result;
+import com.petmall.dto.SeckillUpdateRequest;
 import com.petmall.entity.SeckillActivity;
 import com.petmall.entity.SeckillDlq;
 import com.petmall.entity.SeckillReconcile;
@@ -85,6 +86,36 @@ public class SeckillController {
         activity.setStatus(1);
         activityMapper.insert(activity);
         return Result.success(activity);
+    }
+
+    /** §15 编辑活动（未开始可全改；进行中只可改结束时间和增加库存）。 */
+    @PutMapping("/admin/{activityId}")
+    public Result<String> update(@PathVariable Long activityId,
+                                 @RequestBody SeckillUpdateRequest req,
+                                 HttpServletRequest request) {
+        if (!isAdmin(request)) return Result.error(403, "无权限");
+        try {
+            seckillService.updateActivity(activityId, req);
+            return Result.success("活动已更新");
+        } catch (IllegalArgumentException e) {
+            return Result.error(400, e.getMessage());
+        } catch (Exception e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** §15 取消活动：不再接受新抢购，已产生订单照常流转。 */
+    @PostMapping("/admin/{activityId}/cancel")
+    public Result<String> cancel(@PathVariable Long activityId, HttpServletRequest request) {
+        if (!isAdmin(request)) return Result.error(403, "无权限");
+        try {
+            seckillService.cancelActivity(activityId);
+            return Result.success("活动已取消");
+        } catch (IllegalArgumentException e) {
+            return Result.error(400, e.getMessage());
+        } catch (Exception e) {
+            return Result.error(e.getMessage());
+        }
     }
 
     // ── P3 运营 ────────────────────────────────────────────────
