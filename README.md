@@ -37,7 +37,7 @@
 | `petmall-admin` | Vue2 构建产物 + nginx | 8083 | 后台端；转发 `/api`、`/ai`（管理员 AI 用量页） |
 | `petmall-ai` | FastAPI + DeepSeek LLM | 8082 | Function Calling 智能推荐；Redis 对话限流与用量统计 |
 | `petmall-mysql` | MySQL 8 | 不发布 | 数据卷持久化，共享 `pet_mall` 库 |
-| `petmall-redis` | Redis 7（AOF，256MB） | 不发布 | AI 限流 + 秒杀预扣/队列 + 登录安全 + 评价审核；key 前缀 `petmall:ai:*` / `petmall:seckill:*` / `petmall:auth:*` / `petmall:review:*` 四类隔离 |
+| `petmall-redis` | Redis 7（AOF，256MB） | 不发布 | AI 记忆/限流/用量 + 秒杀预扣/队列 + 登录安全 + 评价审核；key 前缀 `petmall:ai:*` / `petmall:seckill:*` / `petmall:auth:*` / `petmall:review:*` 四类隔离 |
 
 > 宿主机只需两个外部依赖：`/srv/petmall/upload/` 共享目录（67 张图片，容器读写）和 **cpolar**（已开机自启，支付宝回调用）。原生 nginx 和 3 个原生 Redis 是其它项目的，容器化后本项目不再依赖。
 > 本地开发不跑容器时，见「快速启动」一节。
@@ -499,12 +499,12 @@ AI 服务采用三重防编造机制：
 
 ### AI 导购记忆
 
-AI 导购带两层持久记忆（设计文档：`docs/ai-memory-v1.md`）：
+AI 导购带两层持久记忆（设计文档：`docs/ai-memory-v1.md`，本地不入库）：
 
-- **L1 会话记忆**：多轮对话落盘到 `ai-service/data/memory.json`（原子写），重启服务或刷新页面后上下文不丢；`GET /api/chat/history` 供前端回放（已过滤内部附注）。
-- **L2 用户长期记忆**：模型在对话中主动调用 `save_memory` 记录跨会话事实（宠物名、过敏、品牌偏好等），每轮自动注入；每用户上限 20 条，支持去重、关键词删除和一键清空（`GET /api/memory/list`、`DELETE /api/memory/clear`，Bearer 商城 token 鉴权）。
+- **L1 会话记忆**：多轮对话存 Redis Hash（TTL 7 天，对话时续期），重启服务或刷新页面后上下文不丢；`GET /api/chat/history` 供前端回放（已过滤内部附注）。会话索引用 ZSet，超 200 个时 LRU 淘汰最旧。
+- **L2 用户长期记忆**：模型主动调用 `save_memory` 记录跨会话事实（宠物名、过敏、品牌偏好等），每轮自动注入；每用户上限 20 条，支持去重、关键词删除和一键清空（`GET /api/memory/list`、`DELETE /api/memory/clear`，Bearer 商城 token 鉴权）。存 Redis List，TTL 30 天。
 - 宠物类型/品种/年龄/体重等结构化信息仍走 MySQL 宠物档案（L3），不与 L2 重复。
-- 存储采用单文件 JSON（零新依赖），单进程有效；多实例部署时只需把 `memory.py` 存储后端换成 Redis/MySQL，上层接口不变。
-- **Redis 用于 AI 限流与用量统计**：六容器中的 `petmall-redis`（compose 内网访问，不发布宿主机端口），开启 AOF 与 256MB 上限。key 前缀 `petmall:ai:*`，与秒杀 `petmall:seckill:*`、认证 `petmall:auth:*`、评价 `petmall:review:*` 隔离。每人每日上限 `AI_RATE_LIMIT_DAILY`（默认 50，登录用户 / 未登录 IP 分开计数）；Redis 故障时自动降级放行。管理员在后台「AI 用量」页查看近 7 天对话数与估算 token。L1/L2 记忆仍走本地 JSON，不受影响；若未来改成多实例，再把 `memory.py` 切到 Redis。
+- **存储与降级**：L1/L2 都走 `petmall-redis`，key 前缀 `petmall:ai:mem:*`；上层 `memory.py` 函数签名与旧 JSON 版完全一致，Agent / 前端零改动。Redis 故障时降级为进程内 dict（当前会话照常、重启丢失），不像限流那样直接放行——记忆层放不了行。附一次性迁移脚本 `migrate_memory_to_redis.py`（旧 JSON 留 `.bak` 底）。
+- **Redis 还用于 AI 限流与用量统计**：key 前缀 `petmall:ai:rate:*` / `petmall:ai:usage:*`，与记忆 `petmall:ai:mem:*`、秒杀 `petmall:seckill:*`、认证 `petmall:auth:*`、评价 `petmall:review:*` 隔离。每人每日上限 `AI_RATE_LIMIT_DAILY`（默认 50，登录用户 / 未登录 IP 分开计数）；Redis 故障时限流自动放行。管理员在后台「AI 用量」页查看近 7 天对话数与估算 token。
 - **会话管理**：一键新建会话、左侧可上下滑动的会话列表（标题自动从会话前三个问题摘要、附时间戳）、切回旧会话、物理删除（二次确认）。新建/切换只隔断 L1 会话上下文，L2/L3 保留。
 
