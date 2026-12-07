@@ -246,7 +246,9 @@ public class UserController {
         try {
             BigDecimal amount = new BigDecimal(params.get("amount").toString());
             String rechargeNo = rechargeService.createAlipayRecharge(userId, amount);
-            String form = alipayGateway.buildPagePayForm(rechargeNo, amount, "宠旅驿站账户充值 " + rechargeNo);
+            // 充值付完跳个人中心（订单支付仍是默认的 /order-list）
+            String form = alipayGateway.buildPagePayForm(rechargeNo, amount,
+                    "宠旅驿站账户充值 " + rechargeNo, alipayProperties.rechargeReturnUrl());
             Map<String, Object> data = new HashMap<>();
             data.put("form", form);
             data.put("rechargeNo", rechargeNo);

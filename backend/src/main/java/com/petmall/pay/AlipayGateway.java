@@ -61,10 +61,25 @@ public class AlipayGateway {
      * <p>out_trade_no 用订单号：同一订单反复发起都是同一笔交易，天然幂等。
      */
     public String buildPagePayForm(String orderNo, BigDecimal amount, String subject) throws AlipayApiException {
+        return buildPagePayForm(orderNo, amount, subject, null);
+    }
+
+    /**
+     * 同 buildPagePayForm，但允许按业务覆盖同步跳回地址。
+     *
+     * <p>为什么需要：订单支付付完跳订单页，充值付完跳个人中心，两者的 return_url 不同。
+     * 异步 notify_url 仍然全局共用（按单号前缀分发业务），不受影响。
+     *
+     * @param returnUrlOverride 本次支付的同步跳回地址；null 表示用全局配置
+     */
+    public String buildPagePayForm(String orderNo, BigDecimal amount, String subject,
+                                   String returnUrlOverride) throws AlipayApiException {
         AlipayTradePagePayRequest request = new AlipayTradePagePayRequest();
         request.setNotifyUrl(props.getNotifyUrl());
-        if (props.getReturnUrl() != null && !props.getReturnUrl().trim().isEmpty()) {
-            request.setReturnUrl(props.getReturnUrl());
+        String returnUrl = (returnUrlOverride != null && !returnUrlOverride.trim().isEmpty())
+                ? returnUrlOverride : props.getReturnUrl();
+        if (returnUrl != null && !returnUrl.trim().isEmpty()) {
+            request.setReturnUrl(returnUrl);
         }
         AlipayTradePagePayModel model = new AlipayTradePagePayModel();
         model.setOutTradeNo(orderNo);

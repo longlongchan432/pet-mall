@@ -21,8 +21,17 @@ public class AlipayProperties {
     private String alipayPublicKey;
     /** 异步通知地址，必须是公网可达（本地开发用内网穿透） */
     private String notifyUrl;
-    /** 同步跳回页面的地址 */
+    /** 同步跳回页面的地址（订单支付用） */
     private String returnUrl;
+    /** 充值同步跳回地址；留空时从 returnUrl 推导（/order-list → /user） */
+    private String rechargeReturnUrl;
+
+    /** 充值付完应该回个人中心，不是订单页。 */
+    public String rechargeReturnUrl() {
+        if (hasText(rechargeReturnUrl)) return rechargeReturnUrl;
+        if (!hasText(returnUrl)) return null;
+        return returnUrl.replace("/order-list", "/user");
+    }
 
     public boolean isReady() {
         return hasText(appId) && hasText(privateKey) && hasText(alipayPublicKey) && hasText(notifyUrl);
