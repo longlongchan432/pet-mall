@@ -112,6 +112,8 @@ def write_milvus(chunks):
         [c["rating"] for c in chunks],
         vectors,
     ])
+    # flush 把 buffer 里的数据刷到 segment，否则 create_index/load 后 num_entities 可能是 0
+    col.flush()
     col.create_index("embedding", {"index_type": "IVF_FLAT", "metric_type": "COSINE", "params": {"nlist": 128}})
     col.load()
     print(f"写入完成: {col.num_entities} 条 → {name}")

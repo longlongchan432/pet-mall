@@ -40,11 +40,11 @@ MEMORY_TTL_SESSION = int(os.environ.get("MEMORY_TTL_SESSION", 7 * 24 * 3600))   
 MEMORY_TTL_FACTS = int(os.environ.get("MEMORY_TTL_FACTS", 30 * 24 * 3600))      # 长期记忆 30 天
 MEMORY_KEY_PREFIX = REDIS_PREFIX + "mem:"
 
-# RAG（docs/rag-v1.md）：DashScope embedding + Milvus 向量检索
-DASHSCOPE_EMBED_KEY = os.environ.get("DASHSCOPE_EMBED_KEY", "")
-DASHSCOPE_EMBED_BASE = os.environ.get(
-    "DASHSCOPE_EMBED_BASE", "https://ws-vgjtz35tydv9qcn1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")
-EMBED_MODEL = os.environ.get("EMBED_MODEL", "text-embedding-v4")
+# RAG（docs/rag-v1.md）：硅基流动免费 embedding + Milvus 向量检索
+# 用 OpenAI 兼容接口，原 DashScope 因免费额度耗尽弃用（bge-m3 免费且同为 1024 维）
+DASHSCOPE_EMBED_KEY = os.environ.get("DASHSCOPE_EMBED_KEY", "")  # 保留旧变量名兼容部署脚本
+DASHSCOPE_EMBED_BASE = os.environ.get("DASHSCOPE_EMBED_BASE", "https://api.siliconflow.cn/v1")
+EMBED_MODEL = os.environ.get("EMBED_MODEL", "BAAI/bge-m3")
 EMBED_DIM = int(os.environ.get("EMBED_DIM", "1024"))
 MILVUS_HOST = os.environ.get("MILVUS_HOST", "milvus-standalone")
 MILVUS_PORT = int(os.environ.get("MILVUS_PORT", "19530"))

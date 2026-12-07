@@ -44,10 +44,11 @@ def embed(texts: list) -> list:
     if client is None:
         return []
     try:
+        # 不传 dimensions：BAAI/bge-m3 固定 1024 维，硅基流动不接受该参数（传了报 400）。
+        # 若将来换回支持维度的模型，可在 config 加开关再传。
         resp = client.embeddings.create(
             model=config.EMBED_MODEL,
             input=texts,
-            dimensions=config.EMBED_DIM,
             encoding_format="float",
         )
         return [d.embedding for d in resp.data]
