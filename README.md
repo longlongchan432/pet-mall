@@ -29,22 +29,22 @@
                 │                    └───────┘│
                 └───────────────────────────┘
                          │         │
-                  /srv/petmall  cpolar（systemd，开机自启）
-                  /upload 共享    └→ 公网回调 → 支付宝沙箱
-                  （容器直出）
+                  阿里云 OSS     cpolar（systemd，开机自启）
+                  （新图）        └→ 公网回调 → 支付宝沙箱
+                  /srv/petmall/upload（老图，nginx 直出）
 ```
 
 | 容器 | 技术栈 | 端口 | 说明 |
 |------|--------|------|------|
 | `petmall-backend` | Spring Boot 2.7.18 / JRE8 | 8080 | RESTful 业务接口，context-path `/api`；镜像里是**本地打好的 jar** |
-| `petmall-web` | Vue2 构建产物 + nginx | 8081 | 商城端；转发 `/api`、`/ai`，并从共享目录直出 `/upload/` |
+| `petmall-web` | Vue2 构建产物 + nginx | 8081 | 商城端；转发 `/api`、`/ai`，并从共享目录直出老图 `/upload/`（新图走 OSS） |
 | `petmall-admin` | Vue2 构建产物 + nginx | 8083 | 后台端；转发 `/api`、`/ai`（管理员 AI 用量页） |
 | `petmall-ai` | FastAPI + DeepSeek LLM | 8082 | Function Calling + RAG 语义检索（硅基流动 bge-m3 embedding）；Redis 对话限流与用量统计 |
 | `petmall-mysql` | MySQL 8 | 不发布 | 数据卷持久化，共享 `pet_mall` 库 |
 | `petmall-redis` | Redis 7（AOF，256MB） | 不发布 | AI 记忆/限流/用量 + 秒杀预扣/队列 + 登录安全 + 评价审核；key 前缀 `petmall:ai:*` / `petmall:seckill:*` / `petmall:auth:*` / `petmall:review:*` 四类隔离 |
 | `milvus-standalone` | Milvus 3.0.3（standalone，嵌入式 etcd） | 19530 / 9091 | RAG 向量库：商品描述 + 评价 278 条向量，IVF_FLAT / COSINE；已接入 `petmall_default` 网络供 AI 服务名访问 |
 
-> 宿主机只需两个外部依赖：`/srv/petmall/upload/` 共享目录（67 张图片，容器读写）和 **cpolar**（已开机自启，支付宝回调用）。原生 nginx 和 3 个原生 Redis 是其它项目的，容器化后本项目不再依赖。
+> 宿主机依赖：**cpolar**（已开机自启，支付宝回调用）；`/srv/petmall/upload/` 共享目录只服务历史 67 张老图（新图已走 OSS，目录只读也行）。阿里云 OSS 是外部服务不占虚拟机资源。原生 nginx 和 3 个原生 Redis 是其它项目的，本项目不依赖。
 > Milvus 复用虚拟机上已有的容器与数据目录（`/root/volumes/milvus`），现已纳入 compose 统一管理；实测占用 644MiB。
 > 本地开发不跑容器时，见「快速启动」一节。
 
@@ -185,10 +185,20 @@ mvn spring-boot:run
 
 默认启动在 `http://localhost:8080`，上下文路径 `/api`。
 
-**上传图片的存储**有两种实现，默认 `local`（写本机 `petmall/upload/`，后端在 `/api/upload/**` 直出，无需任何凭据）：
+**上传图片的存储**有三种实现，默认 `local`（写本机 `petmall/upload/`，后端在 `/api/upload/**` 直出，无需任何凭据）：
 
 ```bash
 FILE_STORAGE_TYPE=local mvn spring-boot:run        # 默认，可不设
+```
+
+容器化生产用 `oss`（新图传阿里云 OSS，返回完整 URL；老图仍走 nginx）：
+
+```bash
+export FILE_STORAGE_TYPE=oss
+export ALIYUN_OSS_KEY_ID=<你的AK>
+export ALIYUN_OSS_KEY_SECRET=<你的SK>
+mvn spring-boot:run
+# bucket / endpoint / url-prefix 有默认值（java-aichenshilin / oss-cn-beijing），可用环境变量覆盖
 ```
 
 要直写 Ubuntu 文件服务器（SFTP 写 + 该机 nginx 直出 `/upload/`）则显式切到 `sftp` 并给凭据，**缺凭据会启动即失败**（`SftpImageStore` 启动自检，报错里点名缺哪个变量）：
@@ -281,7 +291,7 @@ uvicorn main:app --host 127.0.0.1 --port 8082 --reload   # 本地开发仅监听
 cd /opt/pet-mall && docker compose up -d --build
 ```
 
-图片走共享目录 `/srv/petmall/upload`：后端容器写、两个前端 nginx 只读直出，原生 nginx 已不再需要。cpolar 已开机自启，`CpolarNotifyUpdater` 每 30 秒读日志自动更新 `notify_url`，域名变化不用手改配置；还有定时查单兜底（30 秒）。
+**图片存储**：新图上传阿里云 OSS（`java-aichenshilin` / `oss-cn-beijing`），后端返回完整 URL；历史 67 张图仍在共享目录 `/srv/petmall/upload`，由两个前端 nginx 直出——新老共存，前端 `getImageUrl()` 按 `startsWith('http')` 自动分流，零改动。要回滚到本地目录只需把 `FILE_STORAGE_TYPE` 改回 `local`。AK/SK 从宿主机 `.env` 注入，不入库。cpolar 已开机自启，`CpolarNotifyUpdater` 每 30 秒读日志自动更新 `notify_url`；还有定时查单兜底（30 秒）。
 
 完整步骤、验收清单、实际踩坑与 25 条排障见 `docs/docker-deploy-ubuntu-v1.md`（本地文档，不入库）。
 
@@ -381,6 +391,7 @@ AI 服务采用三重防编造机制：
 | 上传无类型校验，可传 `.html`/`.svg` 造成存储型 XSS | 后缀白名单（png/jpg/jpeg/gif/webp/bmp）+ 前 12 字节图片头校验（PNG/JPEG/GIF/WEBP/BMP） |
 | 图片只存后端本机磁盘：多实例各存各的，后端要背图片带宽 | 抽出 `ImageStore`（`local` / `sftp` 两个实现）：后端 SFTP 写到 Ubuntu 文件服务器，图片流量由该机 nginx 直出 `/upload/`；URL 契约不变，数据库 0 迁移，8 处组件只把硬编码的后端域名改成相对路径 |
 | 后台商品图预览一律 404（`admin/vue.config.js` 缺 `/upload` 代理） | 补 `/upload` 代理指向文件服务器；8 处 `getImageUrl` 原来拼死 `http://localhost:8080/api`，改为相对路径（sftp 模式下后端不再直出 `/upload`，拼后端域名必 404） |
+| 图片存虚拟机共享目录，占磁盘且流量走虚拟机带宽 | 新增 `OssImageStore`（第三种实现，`@ConditionalOnProperty` 互斥），新图传 OSS 返回完整 URL；**老图不迁移**，前端 `getImageUrl()` 的 `startsWith('http')` 天然支持新老共存，零改动；回滚只需 `FILE_STORAGE_TYPE=local`。AK/SK 走 `.env`，不入库 |
 | **上线回归**：商家端传图失败（返回 nginx 404 页） | `admin/vue.config.js` 的 `/upload` 代理写在了 `/api` 之前——本版 http-proxy-middleware 按路径**包含**匹配，`/api/file/upload` 含 `/upload`，被抢去转发给 nginx。`/api` 提前即可（`frontend/vue.config.js` 同样调整） |
 | 单文件默认 1MB 限制与前端「不超过 2MB」提示不符，且超限返回 401/500 堆栈 | `max-file-size: 5MB` + `resolve-lazily: true`（否则异常转发到 `/error` 被登录拦截器盖成 401）+ `/error` 放行 + `@ExceptionHandler` 返回「图片过大，单张不要超过 5MB」 |
 | **第三方支付可绕过**：`/order/pay` 传 `paymentMethod=1` 直接置为已支付（无扣款） | 加白名单只接受 `4`（余额），支付宝必须走 `/pay/*` + 回调；历史 3 条无 `trade_no` 的假支付记录即为该漏洞产物 |
