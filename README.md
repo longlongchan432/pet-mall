@@ -269,7 +269,7 @@ cd /opt/pet-mall && docker compose up -d --build
 
 图片走共享目录 `/srv/petmall/upload`：后端容器写、两个前端 nginx 只读直出，原生 nginx 已不再需要。cpolar 已开机自启，`CpolarNotifyUpdater` 每 30 秒读日志自动更新 `notify_url`，域名变化不用手改配置；还有定时查单兜底（30 秒）。
 
-完整步骤、验收清单、实际踩坑与 25 条排障 → [docs/docker-deploy-ubuntu-v1.md](docs/docker-deploy-ubuntu-v1.md)
+完整步骤、验收清单、实际踩坑与 25 条排障见 `docs/docker-deploy-ubuntu-v1.md`（本地文档，不入库）。
 
 ## 种子账号（示例，仅本地演示用）
 
@@ -361,14 +361,17 @@ AI 服务采用三重防编造机制：
 | 秒杀并发下 1900 个"已抢完"的请求走完整链路（DB + 写 claim + 回滚），P99 7.6s | 接口层快速拒绝：claim 存在 / 库存 ≤0 只读 Redis 直接返回，不碰 DB、不写 key；活动信息也缓存到 Redis。QPS 213.9→481.6，成功请求 P99 2.700s→1.878s |
 | 2000 并发 Tomcat 默认 200 线程排队 | `server.tomcat.threads.max` 200→400，QPS 再升到 522~537、成功请求 P50 1.003s→0.42s；网关层前置拒绝不做（nginx 不知业务状态，粗粒度限流会误伤真实抢购者） |
 | 秒杀超卖 / 一人一单 / 消息丢失 | 三层幂等：`claim.putIfAbsent`（接口）→ `result` 终态（消息）→ `uk_user_activity`（DB）；Redis Stream 消费组 + XAUTOCLAIM + Lua 原子回滚；DLQ 死信 + 定时对账 |
+| 无法主动登出；改密 / 封禁后旧 JWT 仍可用到过期 | JWT 加 `ver` claim，拦截器比对 Redis `ver:{userId}`；登出 / 改密 / 封禁时 INCR，旧 token 立即 401。选版本号而非 token 黑名单：每用户 1 个整数，不需要存几万个 token 字符串 |
+| 登录接口无爆破防护，密码 MD5 无盐可无限试 | Redis `fail:{ip}:{username}` 计数，5 次失败锁 30 分钟；双维度防 NAT 误伤与换 IP 爆破；Redis 故障时降级放行，安全增强不阻断登录 |
 
-验证结果：8 个并发请求抢 1 件库存 → 成功 1 / 失败 7，库存未变负；回退订单创建时间 → 订单自动转为已取消且库存回补；`.txt` 与伪装成 `.png` 的文本被拒，真实图片正常上传；真图上传后本地目录不增、远端出现该文件、nginx 取回 md5 一致，6MB 图返回友好提示，远端不可达返回友好提示且不落本地；商家真实链路（带 token 经 `:8083` 代理 `POST /api/file/upload`）返回 200，新旧图片经 `:8081`/`:8083` 代理均为 200 `image/png`。**教训**：验证要照用户真实点击路径跑（上传接口走 dev 代理、图片走组件拼出来的 URL），只 curl 自己改的那条路会漏掉代理抢路和组件硬编码域名这两类回归。
+验证结果：8 个并发请求抢 1 件库存 → 成功 1 / 失败 7，库存未变负；回退订单创建时间 → 订单自动转为已取消且库存回补；`.txt` 与伪装成 `.png` 的文本被拒，真实图片正常上传；真图上传后本地目录不增、远端出现该文件、nginx 取回 md5 一致，6MB 图返回友好提示，远端不可达返回友好提示且不落本地；商家真实链路（带 token 经 `:8083` 代理 `POST /api/file/upload`）返回 200，新旧图片经 `:8081`/`:8083` 代理均为 200 `image/png`；登录连错 5 次后正确密码返回 429、换 IP 仍可登录，登出 / 封禁后旧 token 返回 401。**教训**：验证要照用户真实点击路径跑（上传接口走 dev 代理、图片走组件拼出来的 URL），只 curl 自己改的那条路会漏掉代理抢路和组件硬编码域名这两类回归。
 
-回归测试共 **46 条**，纯 Mockito 不连库，运行 `cd backend && mvn test`：
+回归测试共 **53 条**，纯 Mockito 不连库，运行 `cd backend && mvn test`：
 
 | 测试类 | 用例数 | 覆盖 |
 |---|---|---|
 | `OrderServiceImplTest` | 16 | 超卖并发、超时取消互斥、退款金额与渠道、一单一条支付记录、第三方支付拦截、回调异常与幂等、支付宝定时查单兜底 |
+| `AuthServiceImplTest` | 7 | 登录失败计数、阈值锁定、成功清零、版本号读写、Redis 故障降级 |
 | `PetProfileServiceImplTest` | 8 | 首只自动为主宠物、设主清旧、无主补位、删主补位、名字归一化 |
 | `SeckillServiceImplTest` | 12 | 一人一单、抢空回滚、入队失败回滚、异步消费幂等、落库失败进 DLQ、快速拒绝 |
 | `SeckillOpsServiceImplTest` | 4 | 对账差异检测、无差异、未初始化跳过、监控统计 |
@@ -383,7 +386,7 @@ AI 服务采用三重防编造机制：
 | + 快速拒绝 | 481.6 | **1.878s** | 2.633s | 不合规请求只读 Redis 直接返回 |
 | + Tomcat 400 线程 | 522~537 | 1.0~2.2s（波动） | 1.9~2.1s | P50 稳定 0.42s，QPS +10% |
 
-数据归档在 `jmx/result-2000-*.txt`；设计、压测门禁与技术决策 QA 见 [docs/seckill-design-v1.md](docs/seckill-design-v1.md)。
+数据归档在 `jmx/result-2000-*.txt`；设计、压测门禁与技术决策 QA 见 `docs/seckill-design-v1.md`（本地文档，不入库）。
 
 ## 目录结构
 
