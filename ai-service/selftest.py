@@ -11,6 +11,7 @@ import agent
 import config
 import mall_tools
 import memory
+import rag
 
 
 class FakeMessage:
@@ -163,7 +164,7 @@ def test_tool_calling_loop():
 
 def test_tool_schemas_valid():
     # recommend_products / save_memory / forget_memory 由 agent 编排层本地执行（不走 HTTP）
-    LOCAL_TOOLS = {"recommend_products", "save_memory", "forget_memory", "create_order_draft"}
+    LOCAL_TOOLS = {"recommend_products", "save_memory", "forget_memory", "create_order_draft", "rag_search"}
     names = {t["function"]["name"] for t in mall_tools.TOOL_SCHEMAS}
     impls = set(mall_tools.build_tool_map("fake-token").keys())
     # 声明 = 实现集合 ∪ 本地工具
@@ -439,6 +440,20 @@ def test_rate_limit_logic():
         ratelimit._failed = False
 
 
+def test_rag_degrade():
+    """RAG 降级：无 key / embedding 失败时不抛异常，返回 error 让模型走其它工具。"""
+    old_key = config.DASHSCOPE_EMBED_KEY
+    try:
+        config.DASHSCOPE_EMBED_KEY = ""
+        rag._reset_for_test()
+        r = rag.rag_search("适合肠胃敏感的猫粮")
+        assert "error" in r and "未配置" in r["error"], f"无 key 降级失败: {r}"
+        print("PASS: RAG 无 key 优雅降级")
+    finally:
+        config.DASHSCOPE_EMBED_KEY = old_key
+        rag._reset_for_test()
+
+
 if __name__ == "__main__":
     test_tool_schemas_valid()
     test_compact_product()
@@ -452,4 +467,5 @@ if __name__ == "__main__":
     test_session_title()
     test_session_ownership()
     test_rate_limit_logic()
+    test_rag_degrade()
     print("\n全部自检通过 [OK]")

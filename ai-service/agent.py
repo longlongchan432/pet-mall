@@ -13,6 +13,7 @@ from openai import AsyncOpenAI
 import config
 from mall_tools import TOOL_SCHEMAS, build_tool_map
 import memory
+import rag
 
 # 兜底：模型未走定稿工具、直接回答单品咨询时，从文本提取「ID 8」匹配本轮真实结果
 _ID_RE = re.compile(r"\bid\s*[:：]?\s*(\d+)", re.IGNORECASE)
@@ -69,7 +70,14 @@ SYSTEM_PROMPT = """你是「宠旅驿站」的 AI 导购助手，服务一个卖
     - 只能基于工具返回的评价原文，不得补充没出现过的优点或缺点；
     - 评价少于 3 条时明确说「样本较少，仅供参考」；total 为 0 才说暂无评价，并可推荐同类热销款；
     - 不要逐条复述用户昵称和时间，做归纳而不是罗列。
-24. 绝不能用「销量低所以没有口碑」「描述里写着 XX 所以好评多」这类推断代替真实评价——没调用 get_product_reviews 就不要对评价下任何结论。"""
+24. 绝不能用「销量低所以没有口碑」「描述里写着 XX 所以好评多」这类推断代替真实评价——没调用 get_product_reviews 就不要对评价下任何结论。
+
+描述性需求（RAG）：
+25. 用户用描述性语言提需求（「适合肠胃敏感的猫粮」「有没有不掉毛的猫砂」），
+    先用 rag_search 做语义检索，理解哪些商品的描述/评价符合；搜不到再用 search_products 关键词搜。
+26. rag_search 结果只是参考上下文，绝不能直接当推荐结论：里面的商品ID必须先经
+    get_product_detail 或 search_products 确认，才能提交给 recommend_products 定稿；
+    商品名称/价格仍必须照抄定稿回传的权威信息。RAG 工具返回 error 时忽略它，走其它工具。"""
 
 
 def _user_from_history(history: list) -> list:
@@ -474,6 +482,12 @@ async def run_agent(user_message: str, history: list, token: str = None,
                     summary = (mem_result or {}).get("message") or "未登录，未保存"
                     if mem_result and mem_result.get("message"):
                         yield ("memory", mem_result["message"])
+                elif name == "rag_search":
+                    # 本地执行：rag.py 查 Milvus，不经过商城 HTTP
+                    mem_result = rag.rag_search(args.get("query", ""), args.get("top_k", 5))
+                    result_str = json.dumps(mem_result, ensure_ascii=False, default=str)
+                    summary = (f"语义检索到 {len(mem_result['matches'])} 条"
+                               if "matches" in mem_result else mem_result.get("error", "检索失败"))
                 else:
                     result = await tools[name](**args)
                     result_str = json.dumps(result, ensure_ascii=False, default=str)

@@ -714,6 +714,26 @@ TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "rag_search",
+            "description": (
+                "语义检索商品知识库：当用户用描述性语言提出需求（如「适合肠胃敏感的猫粮」"
+                "「有没有不掉毛的猫砂」），关键词搜索可能找不到时使用。"
+                "返回相关商品描述片段和评价原文，仅供理解需求；"
+                "推荐仍必须用 recommend_products 定稿，商品名/价格照抄定稿回传。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "用自然语言描述的需求"},
+                    "top_k": {"type": "integer", "description": "返回条数，默认5，最多10", "default": 5},
+                },
+                "required": ["query"],
+            },
+        },
+    },
 ]
 
 # 名称 → 实现。需要登录的工具通过 token 闭包注入。
@@ -740,4 +760,5 @@ def build_tool_map(token: str) -> dict:
         "delete_pet_profile": lambda pet_id: delete_pet_profile(token, pet_id),
         "save_memory": lambda **kw: None,  # 由 agent.py 本地执行，不走 HTTP
         "forget_memory": lambda **kw: None,  # 由 agent.py 本地执行，不走 HTTP
+        "rag_search": lambda **kw: None,  # 由 agent.py 本地执行（rag.py 查 Milvus）
     }

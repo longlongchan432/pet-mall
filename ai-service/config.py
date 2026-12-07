@@ -40,5 +40,15 @@ MEMORY_TTL_SESSION = int(os.environ.get("MEMORY_TTL_SESSION", 7 * 24 * 3600))   
 MEMORY_TTL_FACTS = int(os.environ.get("MEMORY_TTL_FACTS", 30 * 24 * 3600))      # 长期记忆 30 天
 MEMORY_KEY_PREFIX = REDIS_PREFIX + "mem:"
 
+# RAG（docs/rag-v1.md）：DashScope embedding + Milvus 向量检索
+DASHSCOPE_EMBED_KEY = os.environ.get("DASHSCOPE_EMBED_KEY", "")
+DASHSCOPE_EMBED_BASE = os.environ.get(
+    "DASHSCOPE_EMBED_BASE", "https://ws-vgjtz35tydv9qcn1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1")
+EMBED_MODEL = os.environ.get("EMBED_MODEL", "text-embedding-v4")
+EMBED_DIM = int(os.environ.get("EMBED_DIM", "1024"))
+MILVUS_HOST = os.environ.get("MILVUS_HOST", "milvus-standalone")
+MILVUS_PORT = int(os.environ.get("MILVUS_PORT", "19530"))
+RAG_COLLECTION = os.environ.get("RAG_COLLECTION", "petmall_rag_v1")
+
 # 每个身份（登录用户 / 未登录 IP）每天允许的对话轮数
 AI_RATE_LIMIT_DAILY = int(os.environ.get("AI_RATE_LIMIT_DAILY", "50"))
