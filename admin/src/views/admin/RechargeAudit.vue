@@ -9,9 +9,9 @@
           </el-form-item>
           <el-form-item label="充值状态">
             <el-select v-model="searchForm.status" placeholder="请选择状态">
-              <el-option label="待审核" value="0"></el-option>
-              <el-option label="审核通过" value="1"></el-option>
-              <el-option label="审核拒绝" value="2"></el-option>
+              <el-option label="待支付" value="0"></el-option>
+              <el-option label="已到账" value="1"></el-option>
+              <el-option label="异常已退款" value="3"></el-option>
             </el-select>
           </el-form-item>
           <el-form-item>
@@ -36,29 +36,16 @@
             <span v-else>银行卡</span>
           </template>
         </el-table-column>
-        <el-table-column prop="status" label="状态" width="100">
+        <el-table-column prop="status" label="状态" width="110">
           <template slot-scope="scope">
-            <el-tag v-if="scope.row.status === 0" type="warning">待审核</el-tag>
-            <el-tag v-else-if="scope.row.status === 1" type="success">审核通过</el-tag>
-            <el-tag v-else type="danger">审核拒绝</el-tag>
+            <el-tag v-if="scope.row.status === 0" type="warning">待支付</el-tag>
+            <el-tag v-else-if="scope.row.status === 1" type="success">已到账</el-tag>
+            <el-tag v-else type="danger">异常已退款</el-tag>
           </template>
         </el-table-column>
+        <el-table-column prop="tradeNo" label="支付宝交易号" min-width="180"></el-table-column>
         <el-table-column prop="createTime" label="申请时间" width="180">
           <template slot-scope="scope">{{ formatTime(scope.row.createTime) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="200">
-          <template slot-scope="scope">
-            <el-button
-                v-if="scope.row.status === 0"
-                type="success"
-                size="small"
-                @click="auditRecord(scope.row.id, 1)">审核通过</el-button>
-            <el-button
-                v-if="scope.row.status === 0"
-                type="danger"
-                size="small"
-                @click="auditRecord(scope.row.id, 2)">审核拒绝</el-button>
-          </template>
         </el-table-column>
       </el-table>
 
@@ -138,25 +125,6 @@ export default {
     handleCurrentChange(val) {
       this.pageNum = val
       this.fetchRechargeList()
-    },
-    // 审核充值记录（适配你的api请求方式）
-    auditRecord(recordId, status) {
-      const tip = status === 1 ? '通过' : '拒绝'
-      this.$confirm(`确定要${tip}该充值申请吗？`, '审核确认', {
-        confirmButtonText: '确定',
-        cancelButtonText: '取消',
-        type: status === 1 ? 'success' : 'warning'
-      }).then(() => {
-        api.put('/user/admin/recharge/audit', {
-          id: recordId,
-          status: status
-        }).then(res => {
-          this.$message.success(res.message || `充值申请审核${tip}成功`)
-          this.fetchRechargeList()
-        }).catch(() => {
-          this.$message.error(`充值申请审核${tip}失败`)
-        })
-      })
     }
   }
 }

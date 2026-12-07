@@ -47,15 +47,10 @@
                     <el-input-number v-model="rechargeForm.customAmount" :min="1" :max="10000" placeholder="输入金额"></el-input-number>
                     <span class="unit">元</span>
                   </el-form-item>
-                  <el-form-item label="支付方式">
-                    <el-radio-group v-model="rechargeForm.paymentMethod">
-                      <el-radio :label="1">支付宝</el-radio>
-                      <el-radio :label="2">微信</el-radio>
-                      <el-radio :label="3">银行卡</el-radio>
-                    </el-radio-group>
-                  </el-form-item>
                   <el-form-item>
-                    <el-button type="primary" @click="doRecharge">确认充值</el-button>
+                    <el-button type="primary" @click="doRecharge">支付宝充值</el-button>
+                    <el-button v-if="pendingRechargeNo" @click="queryRechargeResult" style="margin-left:10px">查询充值结果</el-button>
+                    <span class="unit" style="margin-left:12px">支付成功后余额自动到账，无需审核</span>
                   </el-form-item>
                 </el-form>
               </div>
@@ -234,11 +229,8 @@ export default {
         newPassword: '',
         confirmPassword: ''
       },
-      rechargeForm: {
-        amount: 100,
-        customAmount: null,
-        paymentMethod: 1
-      },
+      rechargeForm: { amount: 100, customAmount: null },
+      pendingRechargeNo: null,
       myReviews: [],
       // 优惠券
       availableCoupons: [],
@@ -414,17 +406,45 @@ export default {
         return
       }
       try {
-        const res = await api.post('/user/recharge', {
-          amount: amount,
-          paymentMethod: this.rechargeForm.paymentMethod
-        })
-        if (res.code === 200) {
-          this.$message.success(res.message || '充值申请提交成功，等待管理员审核')
-          //this.loadUserInfo()
-          //this.$store.dispatch('getUserInfo')
+        // 支付宝充值：后端返回 {form, rechargeNo}，新窗口打开沙箱收银台
+        const res = await api.post('/user/recharge/alipay', { amount: amount })
+        if (res.code === 200 && res.data) {
+          const w = window.open('', '_blank')
+          if (!w) {
+            this.$message.error('浏览器拦截了弹窗，请允许后重试')
+            return
+          }
+          w.document.open()
+          w.document.write(res.data.form)
+          w.document.close()
+          this.pendingRechargeNo = res.data.rechargeNo
+          this.$message.info('已打开支付宝收银台。付款后点下方「查询充值结果」')
+        } else {
+          this.$message.error(res.message || '发起充值失败')
         }
       } catch (e) {
-        this.$message.error('充值申请提交失败')
+        this.$message.error(e.message || '发起充值失败')
+      }
+    },
+    async queryRechargeResult() {
+      if (!this.pendingRechargeNo) {
+        this.$message.warning('请先发起充值')
+        return
+      }
+      try {
+        const res = await api.get(`/user/recharge/status/${this.pendingRechargeNo}`)
+        if (res.code === 200) {
+          if (res.data.paid) {
+            this.$message.success('充值到账成功，余额已更新')
+            this.pendingRechargeNo = null
+            await this.loadUserInfo()
+            this.$store.dispatch('getUserInfo')
+          } else {
+            this.$message.info('尚未到账，请稍后再查（回调可能有延迟）')
+          }
+        }
+      } catch (e) {
+        this.$message.error('查询失败')
       }
     },
     async loadUserInfo() {

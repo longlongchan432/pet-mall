@@ -24,4 +24,21 @@ public interface RechargeRecordMapper {
             @Param("id") Long id,
             @Param("status") Integer status
     );
+
+    /** 按充值单号查（回调/查单用）。 */
+    RechargeRecord selectByRechargeNo(@Param("rechargeNo") String rechargeNo);
+
+    /**
+     * 条件确认到账：仅 status=0 时更新为已到账 + 流水字段。
+     * 返回受影响行数；0 表示已被其它线程/回调处理（幂等）。
+     */
+    int confirmPaid(@Param("rechargeNo") String rechargeNo,
+                    @Param("tradeNo") String tradeNo,
+                    @Param("status") Integer status);
+
+    /** 标记异常（金额不符等，已退款）。 */
+    int markAbnormal(@Param("rechargeNo") String rechargeNo, @Param("tradeNo") String tradeNo);
+
+    /** 待支付的支付宝充值单（定时查单补偿用）。 */
+    List<RechargeRecord> selectPendingAlipay(@Param("since") java.util.Date since, @Param("limit") int limit);
 }

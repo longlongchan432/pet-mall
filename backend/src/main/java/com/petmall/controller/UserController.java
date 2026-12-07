@@ -2,12 +2,17 @@ package com.petmall.controller;
 
 import com.petmall.common.JwtUtil;
 import com.petmall.common.Result;
+import com.petmall.config.AlipayProperties;
 import com.petmall.entity.RechargeRecord;
 import com.petmall.entity.User;
 import com.petmall.mapper.RechargeRecordMapper;
+import com.petmall.pay.AlipayGateway;
 import com.petmall.service.AuthService;
 import com.petmall.service.PhoneAuthService;
+import com.petmall.service.RechargeService;
 import com.petmall.service.UserService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,6 +25,8 @@ import java.util.Map;
 @RestController
 @RequestMapping("/user")
 public class UserController {
+    private static final Logger log = LoggerFactory.getLogger(UserController.class);
+
     @Autowired
     private UserService userService;
     @Autowired
@@ -31,6 +38,12 @@ public class UserController {
     // 注入RechargeRecordMapper
     @Autowired
     private RechargeRecordMapper rechargeRecordMapper;
+    @Autowired
+    private RechargeService rechargeService;
+    @Autowired
+    private AlipayGateway alipayGateway;
+    @Autowired
+    private AlipayProperties alipayProperties;
 
     @PostMapping("/login")
     public Result<Map<String, Object>> login(@RequestBody Map<String, String> params,
@@ -222,22 +235,41 @@ public class UserController {
         return Result.error("商家创建失败，用户名已存在");
     }
 
-    /** 账户充值 */
-    @PostMapping("/recharge")
-    public Result<String> recharge(@RequestBody Map<String, Object> params, HttpServletRequest request) {
+    /** 发起支付宝充值：返回 {form, rechargeNo}，前端开收银台并用 rechargeNo 轮询。 */
+    @PostMapping("/recharge/alipay")
+    public Result<Map<String, Object>> rechargeAlipay(@RequestBody Map<String, Object> params,
+                                                       HttpServletRequest request) {
+        if (!alipayProperties.isReady()) {
+            return Result.error(403, "支付宝未配置：请在 application-local.yml 填写 alipay.* 后重启");
+        }
         Long userId = (Long) request.getAttribute("userId");
-        BigDecimal amount = new BigDecimal(params.get("amount").toString());
-        Integer paymentMethod = params.get("paymentMethod") != null ? Integer.valueOf(params.get("paymentMethod").toString()) : 1;
-        if (amount.compareTo(BigDecimal.ZERO) <= 0) {
-            return Result.error("充值金额必须大于0");
+        try {
+            BigDecimal amount = new BigDecimal(params.get("amount").toString());
+            String rechargeNo = rechargeService.createAlipayRecharge(userId, amount);
+            String form = alipayGateway.buildPagePayForm(rechargeNo, amount, "宠旅驿站账户充值 " + rechargeNo);
+            Map<String, Object> data = new HashMap<>();
+            data.put("form", form);
+            data.put("rechargeNo", rechargeNo);
+            return Result.success(data);
+        } catch (IllegalArgumentException e) {
+            return Result.error(400, e.getMessage());
+        } catch (Exception e) {
+            log.error("发起支付宝充值失败 userId={}", userId, e);
+            return Result.error("发起充值失败：" + e.getMessage());
         }
-        if (userService.recharge(userId, amount, paymentMethod)) {
-            return Result.success("充值申请提交成功，等待管理员审核");
-        }
-        return Result.error("充值失败");
     }
+
+    /** 充值状态查询（前端轮询；必要时主动查单兜底）。 */
+    @GetMapping("/recharge/status/{rechargeNo}")
+    public Result<Map<String, Object>> rechargeStatus(@PathVariable String rechargeNo,
+                                                       HttpServletRequest request) {
+        Long userId = (Long) request.getAttribute("userId");
+        return Result.success(rechargeService.queryStatus(userId, rechargeNo));
+    }
+
     /**
-     * 管理员分页查询充值记录（仅role=2可访问）
+     * 管理员分页查询充值记录（只读，仅role=2可访问）。
+     * 充值全自动到账，无人工审核——异常单在 /pay/anomalies 监控。
      */
     @GetMapping("/admin/recharge/list")
     public Result<Map<String, Object>> getRechargeRecordList(
@@ -263,44 +295,6 @@ public class UserController {
         data.put("pageNum", pageNum);
         data.put("pageSize", pageSize);
         return Result.success(data);
-    }
-    /**
-     * 管理员审核充值记录（仅role=2可访问）
-     */
-    @PutMapping("/admin/recharge/audit")
-    public Result<String> auditRechargeRecord(
-            @RequestBody Map<String, Object> params,
-            HttpServletRequest request) {
-        // 权限校验
-        Integer userRole = (Integer) request.getAttribute("role");
-        if (userRole != 2) {
-            return Result.error(403, "无权限访问");
-        }
-        // 解析参数
-        Long recordId = Long.valueOf(params.get("id").toString());
-        Integer status = Integer.valueOf(params.get("status").toString()); // 1-通过 2-拒绝
-        Long auditUserId = (Long) request.getAttribute("userId"); // 审核人ID（可选）
-
-        // 1. 查询记录是否存在且为待审核
-        RechargeRecord record = rechargeRecordMapper.selectById(recordId);
-        if (record == null || record.getStatus() != 0) {
-            return Result.error("记录不存在或非待审核状态");
-        }
-        // 2. 更新审核状态
-        int updateResult = rechargeRecordMapper.updateAuditStatus(recordId, status);
-        if (updateResult <= 0) {
-            return Result.error("审核失败");
-        }
-        // 3. 审核通过则更新余额
-        if (status == 1) {
-            boolean balanceResult = userService.updateUserBalance(record.getUserId(), record.getAmount());
-            if (!balanceResult) {
-                return Result.error("审核通过，但余额更新失败");
-            }
-        }
-        // 4. 返回结果
-        String tip = status == 1 ? "通过" : "拒绝";
-        return Result.success("充值记录审核" + tip + "成功");
     }
 }
 

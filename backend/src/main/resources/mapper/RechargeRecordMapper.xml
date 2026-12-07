@@ -8,12 +8,15 @@
         <result column="amount" property="amount"/>
         <result column="payment_method" property="paymentMethod"/>
         <result column="status" property="status"/>
+        <result column="trade_no" property="tradeNo"/>
+        <result column="pay_time" property="payTime"/>
+        <result column="notify_time" property="notifyTime"/>
         <result column="create_time" property="createTime"/>
     </resultMap>
 
     <insert id="insert" parameterType="com.petmall.entity.RechargeRecord" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO recharge_record (user_id, recharge_no, amount, payment_method, status, create_time)
-        VALUES (#{userId}, #{rechargeNo}, #{amount}, #{paymentMethod}, #{status}, #{createTime})
+        INSERT INTO recharge_record (user_id, recharge_no, amount, payment_method, status, trade_no, create_time)
+        VALUES (#{userId}, #{rechargeNo}, #{amount}, #{paymentMethod}, #{status}, #{tradeNo}, #{createTime})
     </insert>
 
     <select id="selectByUserId" resultMap="BaseResultMap">
@@ -42,10 +45,35 @@
         SELECT * FROM recharge_record WHERE id = #{id}
     </select>
 
-    <!-- 新增：更新审核状态 -->
+    <!-- 新增：更新审核状态（历史接口保留给可能的线下场景，C端不再使用） -->
     <update id="updateAuditStatus">
         UPDATE recharge_record
         SET status = #{status}
         WHERE id = #{id}
     </update>
+
+    <select id="selectByRechargeNo" resultMap="BaseResultMap">
+        SELECT * FROM recharge_record WHERE recharge_no = #{rechargeNo}
+    </select>
+
+    <!-- 条件确认到账：status=0 才更新，重复回调时受影响行数为 0（幂等） -->
+    <update id="confirmPaid">
+        UPDATE recharge_record
+        SET status = #{status}, trade_no = #{tradeNo}, pay_time = NOW(), notify_time = NOW()
+        WHERE recharge_no = #{rechargeNo} AND status = 0
+    </update>
+
+    <!-- 标记异常（金额不符已退款） -->
+    <update id="markAbnormal">
+        UPDATE recharge_record
+        SET status = 3, trade_no = #{tradeNo}, notify_time = NOW()
+        WHERE recharge_no = #{rechargeNo}
+    </update>
+
+    <!-- 待支付的支付宝充值单（定时查单补偿） -->
+    <select id="selectPendingAlipay" resultMap="BaseResultMap">
+        SELECT * FROM recharge_record
+        WHERE payment_method = 1 AND status = 0 AND create_time &gt;= #{since}
+        ORDER BY create_time ASC LIMIT #{limit}
+    </select>
 </mapper>

@@ -79,6 +79,10 @@ auth:
     send-interval-seconds: 60 # 同一手机号发送间隔（防轰炸）
     max-verify-fails: 5       # 验证码最多错 5 次
 
+# 支付宝充值（docs/recharge-alipay-v1.md）
+recharge:
+  max-amount: 5000            # 单次充值上限，防误操作
+
 # 评价自动审核（docs/review-auto-audit-v1.md）
 review:
   audit:

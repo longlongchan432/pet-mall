@@ -10,6 +10,7 @@ import com.petmall.mapper.PaymentMapper;
 import com.petmall.pay.AlipayGateway;
 import com.petmall.pay.AlipayPayResult;
 import com.petmall.service.OrderService;
+import com.petmall.service.RechargeService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,6 +43,8 @@ public class PayController {
     private AlipayProperties alipayProperties;
     @Autowired
     private PaymentAnomalyMapper anomalyMapper;
+    @Autowired
+    private RechargeService rechargeService;
 
     /** 待人工核对的支付异常流水（管理员） */
     @GetMapping("/anomalies")
@@ -122,7 +125,13 @@ public class PayController {
             }
             String tradeNo = params.get("trade_no");
             BigDecimal amount = new BigDecimal(params.get("total_amount"));
-            AlipayPayResult result = orderService.confirmAlipayPayment(orderNo, tradeNo, amount);
+            // 按单号前缀分发：PT=订单支付，RC=充值（前缀来自已验签的回调，可信）
+            AlipayPayResult result;
+            if (orderNo != null && orderNo.startsWith("RC")) {
+                result = rechargeService.confirmAlipayPayment(orderNo, tradeNo, amount);
+            } else {
+                result = orderService.confirmAlipayPayment(orderNo, tradeNo, amount);
+            }
             // 三种结果都回 success：ANOMALY 已经落异常流水并尝试原路退款，
             // 再让支付宝重试只会重复打日志、重复退款
             if (result == AlipayPayResult.ANOMALY) {

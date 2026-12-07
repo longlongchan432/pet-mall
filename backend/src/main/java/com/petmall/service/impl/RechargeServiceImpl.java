@@ -1,0 +1,198 @@
+package com.petmall.service.impl;
+
+import com.petmall.config.AlipayProperties;
+import com.petmall.entity.PaymentAnomaly;
+import com.petmall.entity.RechargeRecord;
+import com.petmall.entity.User;
+import com.petmall.mapper.PaymentAnomalyMapper;
+import com.petmall.mapper.RechargeRecordMapper;
+import com.petmall.mapper.UserMapper;
+import com.petmall.pay.AlipayGateway;
+import com.petmall.pay.AlipayPayResult;
+import com.petmall.service.RechargeService;
+import com.alipay.api.response.AlipayTradeQueryResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * 支付宝充值：全自动到账，无人工审核（docs/recharge-alipay-v1.md）。
+ *
+ * <p>幂等三道门：① status=1 直接返回；② 条件更新 WHERE status=0；
+ * ③ recharge_record.trade_no 唯一索引。金额不符记异常并原路退款。</p>
+ */
+@Service
+public class RechargeServiceImpl implements RechargeService {
+    private static final Logger log = LoggerFactory.getLogger(RechargeServiceImpl.class);
+
+    @Autowired private RechargeRecordMapper rechargeMapper;
+    @Autowired private UserMapper userMapper;
+    @Autowired private PaymentAnomalyMapper anomalyMapper;
+    @Autowired private AlipayGateway alipayGateway;
+    @Autowired private AlipayProperties alipayProperties;
+
+    @Value("${recharge.max-amount:5000}")
+    private BigDecimal maxAmount;
+
+    @Override
+    public String createAlipayRecharge(Long userId, BigDecimal amount) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("充值金额必须大于0");
+        }
+        if (maxAmount != null && amount.compareTo(maxAmount) > 0) {
+            throw new IllegalArgumentException("单次充值不能超过 " + maxAmount + " 元");
+        }
+        RechargeRecord record = new RechargeRecord();
+        record.setUserId(userId);
+        record.setRechargeNo("RC" + System.currentTimeMillis()
+                + UUID.randomUUID().toString().replace("-", "").substring(0, 8));
+        record.setAmount(amount.setScale(2, BigDecimal.ROUND_HALF_UP));
+        record.setPaymentMethod(1);   // 支付宝
+        record.setStatus(0);          // 待支付
+        record.setCreateTime(new Date());
+        rechargeMapper.insert(record);
+        return record.getRechargeNo();
+    }
+
+    /**
+     * @Transactional 保证"改状态 + 加余额"原子：崩溃时两者一起回滚，
+     * 查单补偿能重新入账。退款是异常低频路径，放在事务内可接受（订单支付也同样处理）。
+     */
+    @Override
+    @Transactional
+    public AlipayPayResult confirmAlipayPayment(String rechargeNo, String tradeNo, BigDecimal amount) {
+        RechargeRecord record = rechargeMapper.selectByRechargeNo(rechargeNo);
+        if (record == null) {
+            log.warn("充值回调：充值单不存在 rechargeNo={}", rechargeNo);
+            recordAnomaly(rechargeNo, tradeNo, amount, "充值单不存在");
+            return AlipayPayResult.ANOMALY;
+        }
+        // ① 幂等：已到账直接返回，不加余额
+        if (Integer.valueOf(1).equals(record.getStatus())) {
+            if (tradeNo != null && tradeNo.equals(record.getTradeNo())) {
+                return AlipayPayResult.DUPLICATE;
+            }
+            // 同一充值单又收到另一笔交易的钱：不该收，原路退
+            log.warn("充值单 {} 已到账，又收到新交易 tradeNo={}，按异常处理", rechargeNo, tradeNo);
+            recordAnomaly(rechargeNo, tradeNo, amount, "充值单已到账");
+            return AlipayPayResult.ANOMALY;
+        }
+        // ② 金额核对：用户篡改金额时不能按大额到账
+        if (record.getAmount() == null || record.getAmount().compareTo(amount) != 0) {
+            log.error("充值回调金额不一致 rechargeNo={} 记录={} 回调={}",
+                    rechargeNo, record.getAmount(), amount);
+            recordAnomaly(rechargeNo, tradeNo, amount, "金额与充值单不一致");
+            rechargeMapper.markAbnormal(rechargeNo, tradeNo);
+            safeRefund(tradeNo, rechargeNo, amount);
+            return AlipayPayResult.ANOMALY;
+        }
+        // ③ 先条件更新充值单状态抢"入账权"（WHERE status=0）：
+        //    并发重复回调只有一个能成功，另一个直接 DUPLICATE——绝不能先加余额再判重，
+        //    否则两个线程都会加钱。
+        int rows = rechargeMapper.confirmPaid(rechargeNo, tradeNo, 1);
+        if (rows == 0) {
+            log.info("充值回调并发重复 rechargeNo={} tradeNo={}，已幂等处理", rechargeNo, tradeNo);
+            return AlipayPayResult.DUPLICATE;
+        }
+        // ④ 抢到入账权后才加余额（updateBalance 是原子 UPDATE balance = balance + amount）
+        int updated = userMapper.updateBalance(record.getUserId(), amount);
+        if (updated <= 0) {
+            // 极端：用户不存在（登录用户发起，几乎不会发生）。改为 status=3 + 退款
+            log.error("充值到账失败：用户不存在 userId={} rechargeNo={}", record.getUserId(), rechargeNo);
+            rechargeMapper.markAbnormal(rechargeNo, tradeNo);
+            recordAnomaly(rechargeNo, tradeNo, amount, "用户不存在，余额未加");
+            safeRefund(tradeNo, rechargeNo, amount);
+            return AlipayPayResult.ANOMALY;
+        }
+        log.info("充值到账成功 rechargeNo={} tradeNo={} amount={}", rechargeNo, tradeNo, amount);
+        return AlipayPayResult.PAID;
+    }
+
+    @Override
+    public Map<String, Object> queryStatus(Long userId, String rechargeNo) {
+        RechargeRecord record = rechargeMapper.selectByRechargeNo(rechargeNo);
+        Map<String, Object> data = new LinkedHashMap<>();
+        if (record == null || !record.getUserId().equals(userId)) {
+            data.put("status", -1);      // 不存在或越权
+            data.put("paid", false);
+            return data;
+        }
+        // 待支付且支付宝已配置 → 主动查单（回调丢失兜底）
+        if (Integer.valueOf(0).equals(record.getStatus()) && alipayProperties.isReady()) {
+            syncFromAlipay(rechargeNo);
+            record = rechargeMapper.selectByRechargeNo(rechargeNo); // 重新读
+        }
+        data.put("status", record.getStatus());
+        data.put("paid", Integer.valueOf(1).equals(record.getStatus()));
+        data.put("tradeNo", record.getTradeNo());
+        data.put("amount", record.getAmount());
+        return data;
+    }
+
+    @Override
+    public int reconcilePendingRecharges() {
+        if (!alipayProperties.isReady()) return 0;
+        Date since = new Date(System.currentTimeMillis() - 2 * 60 * 60 * 1000L);
+        List<RechargeRecord> pending = rechargeMapper.selectPendingAlipay(since, 50);
+        int synced = 0;
+        for (RechargeRecord r : pending) {
+            if (syncFromAlipay(r.getRechargeNo())) synced++;
+        }
+        return synced;
+    }
+
+    /** 向支付宝查单并走同一套确认逻辑（和订单支付一致）。 */
+    private boolean syncFromAlipay(String rechargeNo) {
+        try {
+            AlipayTradeQueryResponse resp = alipayGateway.query(rechargeNo);
+            if (resp == null || !resp.isSuccess()) return false;
+            String status = resp.getTradeStatus();
+            if (!"TRADE_SUCCESS".equals(status) && !"TRADE_FINISHED".equals(status)) return false;
+            BigDecimal amount = new BigDecimal(resp.getTotalAmount());
+            AlipayPayResult result = confirmAlipayPayment(rechargeNo, resp.getTradeNo(), amount);
+            if (result == AlipayPayResult.PAID) {
+                log.info("充值查单补偿到账 rechargeNo={} tradeNo={}", rechargeNo, resp.getTradeNo());
+                return true;
+            }
+            return false;
+        } catch (Exception e) {
+            log.debug("充值查单未成功 rechargeNo={}: {}", rechargeNo, e.getMessage());
+            return false;
+        }
+    }
+
+    private void recordAnomaly(String rechargeNo, String tradeNo, BigDecimal amount, String reason) {
+        try {
+            PaymentAnomaly a = new PaymentAnomaly();
+            a.setOrderNo(rechargeNo);
+            a.setTradeNo(tradeNo);
+            a.setAmount(amount);
+            a.setReason(reason);
+            anomalyMapper.insert(a);
+        } catch (Exception e) {
+            log.error("充值异常流水落库失败 rechargeNo={}: {}", rechargeNo, e.getMessage());
+        }
+    }
+
+    private void safeRefund(String tradeNo, String rechargeNo, BigDecimal amount) {
+        if (tradeNo == null) return;
+        try {
+            boolean ok = alipayGateway.refund(tradeNo, rechargeNo, amount);
+            log.warn("充值异常原路退款 rechargeNo={} tradeNo={} 结果={}", rechargeNo, tradeNo, ok);
+        } catch (Exception e) {
+            log.error("充值异常退款调用失败 rechargeNo={}: {}", rechargeNo, e.getMessage());
+        }
+    }
+}

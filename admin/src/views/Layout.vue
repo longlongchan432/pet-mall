@@ -57,7 +57,7 @@
           <!-- 新增：充值审核菜单（关键！） -->
           <el-menu-item index="/admin/recharge-audit" v-if="userRole === 2">
             <i class="el-icon-money"></i> <!-- 金额图标，适配风格 -->
-            <span slot="title">充值审核</span>
+            <span slot="title">充值记录</span>
           </el-menu-item>
           <el-menu-item index="/admin/review-audit" v-if="userRole === 2">
             <i class="el-icon-chat-dot-round"></i>

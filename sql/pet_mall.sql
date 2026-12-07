@@ -427,10 +427,14 @@ CREATE TABLE `recharge_record` (
   `recharge_no` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL COMMENT '充值单号',
   `amount` decimal(10,2) NOT NULL COMMENT '充值金额',
   `payment_method` int DEFAULT '1' COMMENT '支付方式：1-支付宝 2-微信 3-银行卡',
-  `status` tinyint NOT NULL DEFAULT '0' COMMENT '状态 0-待审核 1-审核通过 2-审核拒绝',
+  `status` tinyint NOT NULL DEFAULT '0' COMMENT '状态 0-待支付 1-已到账 3-异常已退款',
+  `trade_no` varchar(64) DEFAULT NULL COMMENT '支付宝交易号（幂等+对账）',
+  `pay_time` datetime DEFAULT NULL COMMENT '支付时间',
+  `notify_time` datetime DEFAULT NULL COMMENT '回调到达时间',
   `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE KEY `recharge_no` (`recharge_no`) USING BTREE,
+  UNIQUE KEY `uk_trade_no` (`trade_no`),
   KEY `idx_user_id` (`user_id`) USING BTREE,
   KEY `idx_recharge_no` (`recharge_no`) USING BTREE
 ) ENGINE=InnoDB AUTO_INCREMENT=29 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=DYNAMIC COMMENT='充值记录表';
