@@ -79,6 +79,13 @@ auth:
     send-interval-seconds: 60 # 同一手机号发送间隔（防轰炸）
     max-verify-fails: 5       # 验证码最多错 5 次
 
+# 评价自动审核（docs/review-auto-audit-v1.md）
+review:
+  audit:
+    min-length: 5              # 评价最少字数
+    recent-window-minutes: 10  # 短时高频窗口
+    recent-threshold: 3        # 窗口内第几条起转人工
+
 # 阿里云短信：留空则走 Log 降级（个人无法申请短信签名，生产配好凭据即启用真实发送）
 aliyun:
   sms:

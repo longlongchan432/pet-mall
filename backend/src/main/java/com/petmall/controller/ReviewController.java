@@ -7,6 +7,7 @@ import com.petmall.entity.Review;
 import com.petmall.mapper.OrderItemMapper;
 import com.petmall.mapper.OrderMapper;
 import com.petmall.mapper.ReviewMapper;
+import com.petmall.service.ReviewAuditService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.web.bind.annotation.*;
@@ -27,6 +28,8 @@ public class ReviewController {
     private OrderMapper orderMapper;
     @Autowired
     private OrderItemMapper orderItemMapper;
+    @Autowired
+    private ReviewAuditService reviewAuditService;
 
     // 原有接口全部保留（仅修改addReview）
     @GetMapping("/product/{productId}")
@@ -74,10 +77,32 @@ public class ReviewController {
         }
         review.setUserId(userId);
         review.setCreateTime(new Date());
-        review.setStatus("0"); // 待审核：必须显式写入，不能依赖 DB 默认值
+
+        // 自动审核（docs/review-auto-audit-v1.md）：默认放行，违规拒绝，可疑转人工
+        ReviewAuditService.Result audit = reviewAuditService.audit(review, userId);
+        String status;
+        String message;
+        switch (audit.getDecision()) {
+            case REJECT:
+                status = "2";  // 直接拒绝，但落库让用户能看到原因并占用唯一索引
+                message = "评价未通过：" + audit.getReason();
+                break;
+            case MANUAL:
+                status = "0";
+                message = "评价提交成功，等待管理员审核";
+                break;
+            default:
+                status = "1";
+                message = "评价发布成功";
+        }
+        review.setStatus(status);
+
         try {
             if (reviewMapper.insert(review) > 0) {
-                return Result.success("评价提交成功，等待管理员审核");
+                if (audit.getDecision() == ReviewAuditService.Decision.REJECT) {
+                    return Result.error(400, message);   // 拒绝：业务错误码
+                }
+                return Result.success(message);
             }
         } catch (DuplicateKeyException e) {
             // 并发重复提交时由唯一索引兜底
