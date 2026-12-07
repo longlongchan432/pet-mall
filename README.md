@@ -45,7 +45,7 @@
 | `milvus-standalone` | Milvus 3.0.3（standalone，嵌入式 etcd） | 19530 / 9091 | RAG 向量库：商品描述 + 评价 278 条向量，IVF_FLAT / COSINE；已接入 `petmall_default` 网络供 AI 服务名访问 |
 
 > 宿主机只需两个外部依赖：`/srv/petmall/upload/` 共享目录（67 张图片，容器读写）和 **cpolar**（已开机自启，支付宝回调用）。原生 nginx 和 3 个原生 Redis 是其它项目的，容器化后本项目不再依赖。
-> Milvus 是**复用虚拟机上已有的容器**（不在 compose 里），实测占用 644MiB；用 `docker network connect petmall_default milvus-standalone` 接入 compose 网络。
+> Milvus 复用虚拟机上已有的容器与数据目录（`/root/volumes/milvus`），现已纳入 compose 统一管理；实测占用 644MiB。
 > 本地开发不跑容器时，见「快速启动」一节。
 
 ## 功能清单
@@ -129,14 +129,13 @@ mysql -u root -p < sql/pet_mall.sql
 
 ### 方式 A：虚拟机容器（推荐，生产形态）
 
-平时 compose 里的六个服务停在 Exited 状态，开虚拟机后一条命令拉起：
+七个服务（四端 + MySQL + Redis + Milvus）都由 compose 管理，开虚拟机后一条命令拉起：
 
 ```bash
 cd /opt/pet-mall && docker compose start
-docker compose ps    # 六行全 Up 即成功
+docker compose ps    # 七行全 Up 即成功（含 milvus-standalone）
 ```
 
-- **Milvus 不在 compose 里**（复用虚拟机上已有的容器），单独确认：`docker ps --filter name=milvus-standalone`。若没起来：`docker start milvus-standalone`；
 - 启动后 AI 服务会自动重建 RAG 知识库（后台线程，约 21 秒，零空窗切换）；
 - cpolar 已开机自启，不用手动开（支付宝沙箱回调靠它）。
 - 容器被 `down` 删掉、或改了配置/代码需要重建时，用 `docker compose up -d`。
@@ -268,7 +267,7 @@ uvicorn main:app --host 127.0.0.1 --port 8082 --reload   # 本地开发仅监听
 
 ## 容器化部署（Ubuntu 虚拟机）
 
-**当前状态：已上线**。compose 管理六容器（四端 + MySQL + Redis），外加一个复用的 `milvus-standalone`（RAG 向量库），共七个跑在 `192.168.100.129`；数据走路线 B（从 Windows MySQL dump 迁入，167 商品 / 122 评价 / 55 订单）。
+**当前状态：已上线**。compose 管理七个容器（四端 + MySQL + Redis + Milvus）跑在 `192.168.100.129`；数据走路线 B（从 Windows MySQL dump 迁入，167 商品 / 122 评价 / 55 订单）。
 
 架构原则：**构建在本机做，容器只运行**——后端 jar 由 `mvn package` 打出、前端 dist 由 `npm run build` 打出，COPY 进只含 JRE/nginx 的镜像；不在容器里跑 Maven/npm（4G 内存扛不住，构建从十几分钟缩到秒级）。只有 AI 容器还在容器里 `pip install`（有清华源，约 30 秒）。
 
@@ -462,7 +461,7 @@ AI 服务采用三重防编造机制：
 │   ├── mall_tools.py     # 商城工具定义 + Schema
 │   ├── ratelimit.py      # Redis 对话限流与用量统计
 │   └── config.py         # 环境变量
-├── docker-compose.yml    # 六容器编排（四端 + MySQL + Redis；Milvus 为独立复用的容器）
+├── docker-compose.yml    # 七容器编排（四端 + MySQL + Redis + Milvus）
 ├── docker/redis/         # Redis 独立部署配置（历史参考）
 ├── jmx/                  # 秒杀压测脚本与三轮结果数据
 ├── docs/

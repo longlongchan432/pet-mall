@@ -148,6 +148,28 @@ services:
     ports:
       - "8083:80"
 
+  # ── Milvus 向量库（RAG 语义检索，standalone 内置 etcd）────────────────
+  # 复用虚拟机上已有的容器（镜像/数据目录/配置都是原来的），compose 接管后
+  # 一条 `docker compose start` 即可和其余六个一起启动，不必单独 docker start。
+  milvus:
+    image: milvusdb/milvus:v3.0.3
+    container_name: milvus-standalone
+    restart: unless-stopped
+    command: ["milvus", "run", "standalone"]
+    environment:
+      COMMON_STORAGETYPE: local
+      DEPLOY_MODE: STANDALONE
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
+    volumes:
+      - /root/embedEtcd.yaml:/milvus/configs/embedEtcd.yaml
+      - /root/user.yaml:/milvus/configs/user.yaml
+      - /root/volumes/milvus:/var/lib/milvus
+    ports:
+      - "19530:19530"
+      - "9091:9091"
+
 volumes:
   petmall-mysql-data:
   petmall-ai-data:
