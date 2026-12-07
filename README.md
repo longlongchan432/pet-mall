@@ -1,6 +1,6 @@
 # 宠旅驿站 - 宠物用品电商系统
 
-一个集「用户商城 + 商家管理 + 人工审核 + AI 导购 + 秒杀」于一体的宠物用品电商平台。本地开发是前后端分离四服务；**部署形态是 Ubuntu 虚拟机上的六个 Docker 容器**（四端 + MySQL + Redis），一键启动。
+一个集「用户商城 + 商家管理 + AI 导购（含 RAG）+ 秒杀」于一体的宠物用品电商平台。本地开发是前后端分离四服务；**部署形态是 Ubuntu 虚拟机上的七个 Docker 容器**（四端 + MySQL + Redis + Milvus），一键启动。
 
 ## 架构总览
 
@@ -17,12 +17,16 @@
                 │  ┌───▼────┐ ┌───▼────┐    │
                 │  │后端:8080│ │AI:8082 │    │
                 │  │Spring  │ │FastAPI │    │
-                │  └───┬────┘ └───┬────┘    │
-                │      │          │          │
-                │  ┌───▼────┐ ┌───▼────┐    │
-                │  │MySQL 8 │ │Redis 7 │    │
-                │  │数据卷  │ │AOF限流 │    │
-                │  └────────┘ └────────┘    │
+                │  └───┬────┘ └──┬──┬──┘    │
+                │      │         │  │        │
+                │  ┌───▼────┐ ┌──▼─┐ │      │
+                │  │MySQL 8 │ │Redis│ │      │
+                │  │数据卷  │ │7 AOF│ │      │
+                │  └────────┘ └────┘ │      │
+                │                    ┌▼──────┐│
+                │                    │Milvus ││  ← RAG 向量库
+                │                    │19530  ││    (standalone)
+                │                    └───────┘│
                 └───────────────────────────┘
                          │         │
                   /srv/petmall  cpolar（systemd，开机自启）
@@ -35,11 +39,13 @@
 | `petmall-backend` | Spring Boot 2.7.18 / JRE8 | 8080 | RESTful 业务接口，context-path `/api`；镜像里是**本地打好的 jar** |
 | `petmall-web` | Vue2 构建产物 + nginx | 8081 | 商城端；转发 `/api`、`/ai`，并从共享目录直出 `/upload/` |
 | `petmall-admin` | Vue2 构建产物 + nginx | 8083 | 后台端；转发 `/api`、`/ai`（管理员 AI 用量页） |
-| `petmall-ai` | FastAPI + DeepSeek LLM | 8082 | Function Calling 智能推荐；Redis 对话限流与用量统计 |
+| `petmall-ai` | FastAPI + DeepSeek LLM | 8082 | Function Calling + RAG 语义检索（硅基流动 bge-m3 embedding）；Redis 对话限流与用量统计 |
 | `petmall-mysql` | MySQL 8 | 不发布 | 数据卷持久化，共享 `pet_mall` 库 |
 | `petmall-redis` | Redis 7（AOF，256MB） | 不发布 | AI 记忆/限流/用量 + 秒杀预扣/队列 + 登录安全 + 评价审核；key 前缀 `petmall:ai:*` / `petmall:seckill:*` / `petmall:auth:*` / `petmall:review:*` 四类隔离 |
+| `milvus-standalone` | Milvus 3.0.3（standalone，嵌入式 etcd） | 19530 / 9091 | RAG 向量库：商品描述 + 评价 278 条向量，IVF_FLAT / COSINE；已接入 `petmall_default` 网络供 AI 服务名访问 |
 
 > 宿主机只需两个外部依赖：`/srv/petmall/upload/` 共享目录（67 张图片，容器读写）和 **cpolar**（已开机自启，支付宝回调用）。原生 nginx 和 3 个原生 Redis 是其它项目的，容器化后本项目不再依赖。
+> Milvus 是**复用虚拟机上已有的容器**（不在 compose 里），实测占用 644MiB；用 `docker network connect petmall_default milvus-standalone` 接入 compose 网络。
 > 本地开发不跑容器时，见「快速启动」一节。
 
 ## 功能清单
@@ -123,13 +129,15 @@ mysql -u root -p < sql/pet_mall.sql
 
 ### 方式 A：虚拟机容器（推荐，生产形态）
 
-平时服务都停在 Exited 状态，开虚拟机后一条命令拉起六个：
+平时 compose 里的六个服务停在 Exited 状态，开虚拟机后一条命令拉起：
 
 ```bash
 cd /opt/pet-mall && docker compose start
 docker compose ps    # 六行全 Up 即成功
 ```
 
+- **Milvus 不在 compose 里**（复用虚拟机上已有的容器），单独确认：`docker ps --filter name=milvus-standalone`。若没起来：`docker start milvus-standalone`；
+- 启动后 AI 服务会自动重建 RAG 知识库（后台线程，约 21 秒，零空窗切换）；
 - cpolar 已开机自启，不用手动开（支付宝沙箱回调靠它）。
 - 容器被 `down` 删掉、或改了配置/代码需要重建时，用 `docker compose up -d`。
 - 停止用 `docker compose stop`（**别用 `down`**，那个会删容器）。
@@ -260,7 +268,7 @@ uvicorn main:app --host 127.0.0.1 --port 8082 --reload   # 本地开发仅监听
 
 ## 容器化部署（Ubuntu 虚拟机）
 
-**当前状态：已上线**。六容器（四端 + MySQL + Redis）跑在 `192.168.100.129`，数据走路线 B（从 Windows MySQL dump 迁入，167 商品 / 122 评价 / 55 订单）。
+**当前状态：已上线**。compose 管理六容器（四端 + MySQL + Redis），外加一个复用的 `milvus-standalone`（RAG 向量库），共七个跑在 `192.168.100.129`；数据走路线 B（从 Windows MySQL dump 迁入，167 商品 / 122 评价 / 55 订单）。
 
 架构原则：**构建在本机做，容器只运行**——后端 jar 由 `mvn package` 打出、前端 dist 由 `npm run build` 打出，COPY 进只含 JRE/nginx 的镜像；不在容器里跑 Maven/npm（4G 内存扛不住，构建从十几分钟缩到秒级）。只有 AI 容器还在容器里 `pip install`（有清华源，约 30 秒）。
 
@@ -454,7 +462,7 @@ AI 服务采用三重防编造机制：
 │   ├── mall_tools.py     # 商城工具定义 + Schema
 │   ├── ratelimit.py      # Redis 对话限流与用量统计
 │   └── config.py         # 环境变量
-├── docker-compose.yml    # 六容器编排（四端 + MySQL + Redis）
+├── docker-compose.yml    # 六容器编排（四端 + MySQL + Redis；Milvus 为独立复用的容器）
 ├── docker/redis/         # Redis 独立部署配置（历史参考）
 ├── jmx/                  # 秒杀压测脚本与三轮结果数据
 ├── docs/
@@ -508,7 +516,7 @@ AI 服务采用三重防编造机制：
 ```
 
 - **分工**：Function Calling 查结构化事实（价格/库存/订单），RAG 查非结构化知识（描述细节/口碑）；
-- **选型**：硅基流动 `BAAI/bge-m3`（**免费**、1024 维、OpenAI 兼容接口），向量存 **Milvus**（standalone 实测 644MiB，与六容器同网络）。原选 DashScope 因免费额度耗尽切换；
+- **选型**：硅基流动 `BAAI/bge-m3`（**免费**、1024 维、OpenAI 兼容接口），向量存 **Milvus**（standalone 实测 644MiB，与 compose 容器同网络）。原选 DashScope 因免费额度耗尽切换；
 - **防编造红线不变**：RAG 结果只是参考，商品 ID 必须先经 `get_product_detail` 确认才能由 `recommend_products` 定稿；无 key / 无索引时自动降级到纯 Function Calling；
 - **实测效果**："适合肠胃敏感猫咪的粮" → Top-1 命中"肠道舒适型调理粮"（描述含"益生菌/不软便"，score 0.75）、Top-2 是对应评价"换粮期一点没软便"（0.68），而关键词搜索该词返回空；
 - **知识库自动更新**：服务启动 3 秒后 + 每 6 小时后台重建（实测 21.5 秒/次）；用**蓝绿集合**切换——先写带时间戳的新集合，完成后原子切内存指针再删旧集合，**刷新期间用户提问零空窗**。新商品/评价最多延迟 6 小时入库，虚拟机挂掉重启也能自愈；
