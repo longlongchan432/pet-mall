@@ -96,7 +96,7 @@ class AuthServiceImplTest {
 
         assertFalse(auth.isLocked("1.2.3.4", "admin"));   // 不锁
         assertFalse(auth.recordFailure("1.2.3.4", "admin")); // 不抛异常
-        assertEquals(1L, auth.getVersion(1L));            // 降级默认 1
+        assertEquals(-1L, auth.getVersion(1L));           // 哨兵值：读不到 ≠ 版本 1
         assertDoesNotThrow(() -> auth.bumpVersion(1L));   // 静默失败
     }
 }

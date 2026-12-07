@@ -49,9 +49,10 @@ public class AuthInterceptor implements HandlerInterceptor {
         Integer role = jwtUtil.getRoleFromToken(token);
 
         // 6. 版本号校验：登出/改密/封禁后 INCR 版本号，旧 token 立即失效。
-        //    Redis 故障时 AuthService.getVersion 降级返回 1，不误踢在线用户。
-        long tokenVer = jwtUtil.getVersionFromToken(token);
-        if (tokenVer != authService.getVersion(userId)) {
+        //    Redis 故障时 getVersion 返回 -1 → 跳过校验放行：
+        //    不能拿假值 1 比对，否则 ver=2 的正常用户会被误踢下线。
+        long currentVer = authService.getVersion(userId);
+        if (currentVer >= 0 && jwtUtil.getVersionFromToken(token) != currentVer) {
             response.setContentType("application/json;charset=UTF-8");
             response.getWriter().write(JSON.toJSONString(Result.error(401, "登录状态已失效，请重新登录")));
             response.getWriter().flush();

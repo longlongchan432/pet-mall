@@ -33,13 +33,22 @@ public class SeckillController {
         if (userId == null) {
             return Result.error(401, "请先登录");
         }
-        return Result.success(seckillService.buy(activityId, userId));
+        try {
+            return Result.success(seckillService.buy(activityId, userId));
+        } catch (org.redisson.client.RedisException e) {
+            // Redis 宕机：明确告诉用户服务暂不可用，不假装成功、不把流量降级到 DB 打垮数据库
+            return Result.error(503, "秒杀服务暂不可用，请稍后再试");
+        }
     }
 
     /** 轮询抢购结果。 */
     @GetMapping("/result/{messageId}")
     public Result<Map<String, Object>> result(@PathVariable String messageId) {
-        return Result.success(seckillService.result(messageId));
+        try {
+            return Result.success(seckillService.result(messageId));
+        } catch (org.redisson.client.RedisException e) {
+            return Result.error(503, "查询暂不可用，请稍后重试");
+        }
     }
 
     /** 活动列表（公开）。 */

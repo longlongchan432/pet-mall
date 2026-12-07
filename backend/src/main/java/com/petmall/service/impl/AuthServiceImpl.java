@@ -97,8 +97,8 @@ public class AuthServiceImpl implements AuthService {
             }
             return v.get();
         } catch (Exception e) {
-            log.warn("Redis 不可用，token 版本号降级为 1: {}", e.getMessage());
-            return 1L;
+            log.warn("Redis 不可用，token 版本号无法读取（返回 -1 让拦截器放行）: {}", e.getMessage());
+            return -1L;
         }
     }
 

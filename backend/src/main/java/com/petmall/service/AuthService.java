@@ -11,7 +11,10 @@ public interface AuthService {
     /** 登录成功：清空该维度的失败计数与锁定标记。 */
     void clearFailures(String ip, String username);
 
-    /** 读取当前 token 版本号；Redis 不可用时降级返回 1。 */
+    /**
+     * 读取当前 token 版本号；Redis 不可用时返回 -1（哨兵值，表示"读不到"）。
+     * 拦截器见到 -1 会跳过校验——不能拿假值 1 去比对，否则高版本号用户会被误踢。
+     */
     long getVersion(Long userId);
 
     /** 版本号 +1，让该用户所有旧 token 立即失效。 */

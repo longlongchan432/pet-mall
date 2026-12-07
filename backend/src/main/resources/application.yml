@@ -27,6 +27,7 @@ spring:
     password: ${REDIS_PASSWORD:123456}
     database: ${REDIS_DB:0}
     timeout: 3s
+    # Redisson 的快速失败参数在 RedissonConfig=@Bean 里配（YAML 不解析 Spring 占位符）
   servlet:
     multipart:
       # 不配就走 Spring 默认单文件 1MB，而前端提示"不超过2MB"：1~2MB 的图会被直接拒掉
