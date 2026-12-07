@@ -28,10 +28,16 @@
     </select>
 
     <!-- 定时查单兜底：只扫支付宝待支付、且在时间窗内创建的记录 -->
+    <!-- 定时查单：只查订单仍待支付的支付单。
+         必须 JOIN order 过滤——订单取消时会调 alipay.trade.close 关单，
+         但 payment 记录仍是 status=0；不过滤就会反复查已关单的交易，
+         支付宝返回 ACQ.TRADE_NOT_EXIST，日志每 30 秒刷一次 ERROR。 -->
     <select id="selectPendingAlipay" resultMap="BaseResultMap">
-        SELECT * FROM payment
-        WHERE payment_method = 1 AND status = 0 AND create_time &gt;= #{since}
-        ORDER BY create_time ASC
+        SELECT p.* FROM payment p
+        JOIN `order` o ON o.id = p.order_id
+        WHERE p.payment_method = 1 AND p.status = 0 AND o.status = 0
+          AND p.create_time &gt;= #{since}
+        ORDER BY p.create_time ASC
         LIMIT #{limit}
     </select>
 
