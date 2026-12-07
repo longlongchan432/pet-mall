@@ -37,7 +37,7 @@
 | `petmall-admin` | Vue2 构建产物 + nginx | 8083 | 后台端；转发 `/api`、`/ai`（管理员 AI 用量页） |
 | `petmall-ai` | FastAPI + DeepSeek LLM | 8082 | Function Calling 智能推荐；Redis 对话限流与用量统计 |
 | `petmall-mysql` | MySQL 8 | 不发布 | 数据卷持久化，共享 `pet_mall` 库 |
-| `petmall-redis` | Redis 7（AOF，256MB） | 不发布 | AI 限流 + 秒杀预扣/队列；key 前缀 `petmall:ai:*` 与 `petmall:seckill:*` 隔离 |
+| `petmall-redis` | Redis 7（AOF，256MB） | 不发布 | AI 限流 + 秒杀预扣/队列 + 登录安全 + 评价审核；key 前缀 `petmall:ai:*` / `petmall:seckill:*` / `petmall:auth:*` / `petmall:review:*` 四类隔离 |
 
 > 宿主机只需两个外部依赖：`/srv/petmall/upload/` 共享目录（67 张图片，容器读写）和 **cpolar**（已开机自启，支付宝回调用）。原生 nginx 和 3 个原生 Redis 是其它项目的，容器化后本项目不再依赖。
 > 本地开发不跑容器时，见「快速启动」一节。
@@ -56,7 +56,7 @@
 | 订单管理 | 订单列表、详情、物流跟踪 |
 | 账户管理 | 个人信息、修改密码、查看余额 |
 | 宠物档案 | 设置宠物名字/类型/品种/年龄/体重，AI 导购据此个性化推荐；同品种多只靠名字区分 |
-| 评价系统 | 对已完成订单进行评价，评价需审核后方可展示 |
+| 评价系统 | 对已完成订单进行评价，自动审核（正常直接发布、违规拒绝、可疑转人工） |
 
 ### 商家端（后台管理）
 
@@ -94,23 +94,29 @@
 
 ```sql
 -- 建表
-mysql -u root -p < sql/petmall.sql
+mysql -u root -p < sql/pet_mall.sql
 ```
 
-共 10 张表：
+共 17 张表：
 
 | 表名 | 说明 |
 |------|------|
-| `user` | 用户（含普通用户、商家、管理员） |
+| `user` | 用户（含普通用户、商家、管理员；`phone` 唯一索引支撑手机号登录） |
 | `category` | 商品分类 |
 | `product` | 商品 |
 | `cart` | 购物车 |
-| `order` | 订单 |
+| `order` | 订单（`activity_id` 区分秒杀单，`uk_user_activity` 保证一人一单） |
 | `order_item` | 订单明细 |
-| `payment` | 支付记录 |
+| `payment` | 支付记录（`uk_order_id` 防重复支付记录） |
+| `payment_anomaly` | 支付异常流水（不该收款却收到钱时自动退款，失败留待人工） |
 | `recharge_record` | 充值记录（审核流） |
-| `review` | 商品评价（审核流） |
+| `review` | 商品评价（自动审核 + 人工兜底） |
 | `pet_profile` | 宠物档案（AI 推荐数据） |
+| `coupon` / `coupon_user` | 优惠券与领取记录 |
+| `user_address` | 收货地址 |
+| `seckill_activity` | 秒杀活动（含 `seckill_price` 秒杀价） |
+| `seckill_dlq` | 秒杀死信队列（落库失败的消息） |
+| `seckill_reconcile` | 秒杀对账差异记录 |
 
 ## 快速启动
 
@@ -143,7 +149,7 @@ docker compose ps    # 六行全 Up 即成功
 ### 1. 数据库
 
 ```bash
-mysql -u root -p < sql/petmall.sql
+mysql -u root -p < sql/pet_mall.sql
 ```
 
 数据库密码**不写进仓库**。`application.yml` 里只有占位符，本机真实密码放在
@@ -281,7 +287,7 @@ cd /opt/pet-mall && docker compose up -d --build
 
 > ⚠️ **安全提示**：以上为示例种子账号与弱密码，**仅用于本地开发 / 演示**。本仓库已设为公开，部署到任何可访问的环境前，请务必：
 > 1. 修改所有默认密码（含数据库账号，见上方 `application.yml` 配置）；
-> 2. 同步更新 `sql/petmall.sql` 种子数据中的密码，不要使用真实密码或弱密码；
+> 2. 同步更新 `sql/pet_mall.sql` 种子数据中的密码，不要使用真实密码或弱密码；
 > 3. 不要在文档 / 代码 / 配置中保留任何真实凭据。
 
 ## 关键业务流程
@@ -323,14 +329,19 @@ POST /pay/alipay/{orderId}
 - 退款按渠道原路退回：余额退回余额，支付宝调 `alipay.trade.refund`；退款失败抛异常回滚，订单留在「退款中」等重试；
 - **`/order/pay` 只接受 `paymentMethod=4`**，第三方支付方式一律拒绝——否则传一个 `paymentMethod=1` 就能把订单标成已支付而不付钱。
 
-### 评价审核流
+### 评价审核流（自动审核 + 人工兜底）
 
 ```
 用户对已完成订单的评价（同订单同商品仅一次）
-   → status '0' 待审核 → 管理员审核
-                          ├→ '1' 通过：商品页可见
-                          └→ '2' 拒绝：删除，不可见
+   → 规则引擎自动判定：
+       ├→ '1' 自动发布：正常评价直接展示，无需人工介入
+       ├→ '2' 直接拒绝：过短 / 纯数字 / 重复刷屏 / 命中敏感词（落库但不可见，用户可看原因）
+       └→ '0' 转人工：评分与情感矛盾 / 短时间多条，管理端照常审核
 ```
+
+规则：内容 ≥5 字、非纯数字/符号、非单字重复、不命中本地敏感词库（50+ 词）；
+Redis `petmall:review:recent:{userId}`（10min 窗口）第 3 条起转人工。
+**默认放行**——只有确定性违规才拒、模糊可疑才转人工，避免管理员被日常评价淹没。
 
 ### AI 推荐安全机制
 
@@ -363,15 +374,22 @@ AI 服务采用三重防编造机制：
 | 秒杀超卖 / 一人一单 / 消息丢失 | 三层幂等：`claim.putIfAbsent`（接口）→ `result` 终态（消息）→ `uk_user_activity`（DB）；Redis Stream 消费组 + XAUTOCLAIM + Lua 原子回滚；DLQ 死信 + 定时对账 |
 | 无法主动登出；改密 / 封禁后旧 JWT 仍可用到过期 | JWT 加 `ver` claim，拦截器比对 Redis `ver:{userId}`；登出 / 改密 / 封禁时 INCR，旧 token 立即 401。选版本号而非 token 黑名单：每用户 1 个整数，不需要存几万个 token 字符串 |
 | 登录接口无爆破防护，密码 MD5 无盐可无限试 | Redis `fail:{ip}:{username}` 计数，5 次失败锁 30 分钟；双维度防 NAT 误伤与换 IP 爆破；Redis 故障时降级放行，安全增强不阻断登录 |
+| Redis 宕机时版本号降级误踢在线用户 / 接口卡到前端超时 | `getVersion()` 故障返回 -1 哨兵，拦截器跳过校验放行；Redisson 独立 `@Bean` 配 `timeout=2s / retryAttempts=1 / retryInterval=500ms` 快速失败；秒杀接口 catch `RedisException` 返回 503。实测停 Redis：登录 1.81s 放行、秒杀 1.19s 返回 503 |
+| 每条评价都要管理员逐条审，且低质内容（"666666"/"测试"）照样展示 | 规则引擎默认放行：正常评价自动 status=1；确定性违规（过短/纯数字/敏感词）status=2 拒绝；评分与情感矛盾/短时高频转人工 status=0。管理端审核页不动，只剩少量可疑评价 |
+| 手机号登录要接短信但个人无法申请签名 | `SmsService` 抽象：接了阿里云 SDK 完整调用代码，无凭据时走 Log 降级（验证码打日志）；Redis 存码 5min + 60s 发送间隔 + 5 次错误锁定 + 验证后删 key 防重放；未注册手机号自动注册 |
+| 秒杀活动原价成交，不像真实秒杀 | 活动表加 `seckill_price`；`OrderItem` 加瞬态 `overridePrice`（不落库），`createOrder` 优先用它，普通订单行为不变 |
 
 验证结果：8 个并发请求抢 1 件库存 → 成功 1 / 失败 7，库存未变负；回退订单创建时间 → 订单自动转为已取消且库存回补；`.txt` 与伪装成 `.png` 的文本被拒，真实图片正常上传；真图上传后本地目录不增、远端出现该文件、nginx 取回 md5 一致，6MB 图返回友好提示，远端不可达返回友好提示且不落本地；商家真实链路（带 token 经 `:8083` 代理 `POST /api/file/upload`）返回 200，新旧图片经 `:8081`/`:8083` 代理均为 200 `image/png`；登录连错 5 次后正确密码返回 429、换 IP 仍可登录，登出 / 封禁后旧 token 返回 401。**教训**：验证要照用户真实点击路径跑（上传接口走 dev 代理、图片走组件拼出来的 URL），只 curl 自己改的那条路会漏掉代理抢路和组件硬编码域名这两类回归。
 
-回归测试共 **53 条**，纯 Mockito 不连库，运行 `cd backend && mvn test`：
+回归测试共 **74 条**，纯 Mockito 不连库，运行 `cd backend && mvn test`：
 
 | 测试类 | 用例数 | 覆盖 |
 |---|---|---|
 | `OrderServiceImplTest` | 16 | 超卖并发、超时取消互斥、退款金额与渠道、一单一条支付记录、第三方支付拦截、回调异常与幂等、支付宝定时查单兜底 |
 | `AuthServiceImplTest` | 7 | 登录失败计数、阈值锁定、成功清零、版本号读写、Redis 故障降级 |
+| `AuthInterceptorTest` | 4 | 版本号匹配/不匹配、Redis 宕机时高版本 token 不被误踢、公开接口放行 |
+| `PhoneAuthServiceImplTest` | 8 | 手机号校验、发码限流、验证码比对、自动注册、重放防护、封禁拦截 |
+| `ReviewAuditServiceImplTest` | 9 | 短内容/纯数字/重复字符/敏感词拒绝、情感矛盾转人工、短时高频、Redis 故障放行 |
 | `PetProfileServiceImplTest` | 8 | 首只自动为主宠物、设主清旧、无主补位、删主补位、名字归一化 |
 | `SeckillServiceImplTest` | 12 | 一人一单、抢空回滚、入队失败回滚、异步消费幂等、落库失败进 DLQ、快速拒绝 |
 | `SeckillOpsServiceImplTest` | 4 | 对账差异检测、无差异、未初始化跳过、监控统计 |
@@ -472,6 +490,6 @@ AI 导购带两层持久记忆（设计文档：`docs/ai-memory-v1.md`）：
 - **L2 用户长期记忆**：模型在对话中主动调用 `save_memory` 记录跨会话事实（宠物名、过敏、品牌偏好等），每轮自动注入；每用户上限 20 条，支持去重、关键词删除和一键清空（`GET /api/memory/list`、`DELETE /api/memory/clear`，Bearer 商城 token 鉴权）。
 - 宠物类型/品种/年龄/体重等结构化信息仍走 MySQL 宠物档案（L3），不与 L2 重复。
 - 存储采用单文件 JSON（零新依赖），单进程有效；多实例部署时只需把 `memory.py` 存储后端换成 Redis/MySQL，上层接口不变。
-- **Redis 用于 AI 限流与用量统计**：Docker 容器 `petmall-redis` 跑在 `192.168.100.129:6390`（密码见 `ai-service/.env`，配置模板在 `docker/redis/docker-compose.yml`），开启 AOF 与 256MB 上限。每人每日上限 `AI_RATE_LIMIT_DAILY`（默认 50，登录用户 / 未登录 IP 分开计数）；Redis 故障时自动降级放行。管理员在后台「AI 用量」页查看近 7 天对话数与估算 token。L1/L2 记忆仍走本地 JSON，不受影响；若未来改成多实例，再把 `memory.py` 切到 Redis。
+- **Redis 用于 AI 限流与用量统计**：六容器中的 `petmall-redis`（compose 内网访问，不发布宿主机端口），开启 AOF 与 256MB 上限。key 前缀 `petmall:ai:*`，与秒杀 `petmall:seckill:*`、认证 `petmall:auth:*`、评价 `petmall:review:*` 隔离。每人每日上限 `AI_RATE_LIMIT_DAILY`（默认 50，登录用户 / 未登录 IP 分开计数）；Redis 故障时自动降级放行。管理员在后台「AI 用量」页查看近 7 天对话数与估算 token。L1/L2 记忆仍走本地 JSON，不受影响；若未来改成多实例，再把 `memory.py` 切到 Redis。
 - **会话管理**：一键新建会话、左侧可上下滑动的会话列表（标题自动从会话前三个问题摘要、附时间戳）、切回旧会话、物理删除（二次确认）。新建/切换只隔断 L1 会话上下文，L2/L3 保留。
 
