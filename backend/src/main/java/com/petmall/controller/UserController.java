@@ -5,6 +5,7 @@ import com.petmall.common.Result;
 import com.petmall.entity.RechargeRecord;
 import com.petmall.entity.User;
 import com.petmall.mapper.RechargeRecordMapper;
+import com.petmall.service.AuthService;
 import com.petmall.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
@@ -21,27 +22,61 @@ public class UserController {
     @Autowired
     private UserService userService;
     @Autowired
+    private AuthService authService;
+    @Autowired
     private JwtUtil jwtUtil;
     // 注入RechargeRecordMapper
     @Autowired
     private RechargeRecordMapper rechargeRecordMapper;
 
     @PostMapping("/login")
-    public Result<Map<String, Object>> login(@RequestBody Map<String, String> params) {
+    public Result<Map<String, Object>> login(@RequestBody Map<String, String> params,
+                                             HttpServletRequest request) {
         String username = params.get("username");
         String password = params.get("password");
+        String ip = clientIp(request);
+
+        // ① 爆破锁定检查（Redis，故障自动降级放行）
+        if (authService.isLocked(ip, username)) {
+            return Result.error(429, "尝试次数过多，请 30 分钟后再试");
+        }
+
         User user = userService.login(username, password);
         if (user == null) {
+            // ② 密码错误：记一次失败，达到阈值自动锁定
+            authService.recordFailure(ip, username);
             return Result.error("用户名或密码错误");
         }
         if (user.getStatus() == 0) {
             return Result.error("账号已被禁用");
         }
+
+        // ③ 登录成功：清空失败计数，签发带版本号的 token
+        authService.clearFailures(ip, username);
         String token = jwtUtil.generateToken(user.getId(), user.getUsername(), user.getRole());
         Map<String, Object> data = new HashMap<>();
         data.put("token", token);
         data.put("user", user);
         return Result.success(data);
+    }
+
+    /** 退出登录：版本号 +1，当前 token 及所有旧 token 立即失效。 */
+    @PostMapping("/logout")
+    public Result<String> logout(HttpServletRequest request) {
+        Long userId = (Long) request.getAttribute("userId");
+        authService.bumpVersion(userId);
+        return Result.success("已退出登录");
+    }
+
+    /** 取真实 IP：容器经 nginx 反代，优先 X-Forwarded-For 第一段。 */
+    private String clientIp(HttpServletRequest request) {
+        String forwarded = request.getHeader("X-Forwarded-For");
+        if (forwarded != null && !forwarded.trim().isEmpty()) {
+            return forwarded.split(",")[0].trim();
+        }
+        String real = request.getHeader("X-Real-IP");
+        if (real != null && !real.trim().isEmpty()) return real.trim();
+        return request.getRemoteAddr();
     }
 
     @PostMapping("/register")
@@ -75,6 +110,7 @@ public class UserController {
         String oldPassword = params.get("oldPassword");
         String newPassword = params.get("newPassword");
         if (userService.updatePassword(userId, oldPassword, newPassword)) {
+            authService.bumpVersion(userId); // 改密后所有旧 token 失效
             return Result.success("密码修改成功");
         }
         return Result.error("密码修改失败，原密码错误");

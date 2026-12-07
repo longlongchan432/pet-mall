@@ -1,6 +1,7 @@
 package com.petmall.common;
 
 import com.alibaba.fastjson.JSON;
+import com.petmall.service.AuthService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils; // 引入StringUtils
@@ -14,6 +15,8 @@ import java.io.PrintWriter;
 public class AuthInterceptor implements HandlerInterceptor {
     @Autowired
     private JwtUtil jwtUtil;
+    @Autowired
+    private AuthService authService;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
@@ -44,6 +47,17 @@ public class AuthInterceptor implements HandlerInterceptor {
         // 5. 将用户信息存入request，供后续Controller使用
         Long userId = jwtUtil.getUserIdFromToken(token);
         Integer role = jwtUtil.getRoleFromToken(token);
+
+        // 6. 版本号校验：登出/改密/封禁后 INCR 版本号，旧 token 立即失效。
+        //    Redis 故障时 AuthService.getVersion 降级返回 1，不误踢在线用户。
+        long tokenVer = jwtUtil.getVersionFromToken(token);
+        if (tokenVer != authService.getVersion(userId)) {
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write(JSON.toJSONString(Result.error(401, "登录状态已失效，请重新登录")));
+            response.getWriter().flush();
+            return false;
+        }
+
         request.setAttribute("userId", userId);
         request.setAttribute("role", role);
         

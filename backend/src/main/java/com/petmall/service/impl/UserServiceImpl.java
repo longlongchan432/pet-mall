@@ -4,6 +4,7 @@ import com.petmall.entity.RechargeRecord;
 import com.petmall.entity.User;
 import com.petmall.mapper.RechargeRecordMapper;
 import com.petmall.mapper.UserMapper;
+import com.petmall.service.AuthService;
 import com.petmall.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -20,6 +21,8 @@ public class UserServiceImpl implements UserService {
     private UserMapper userMapper;
     @Autowired
     private RechargeRecordMapper rechargeRecordMapper;
+    @Autowired
+    private AuthService authService;
 
     // 生成唯一充值单号（新增工具方法）
     private String generateRechargeNo() {
@@ -82,7 +85,11 @@ public class UserServiceImpl implements UserService {
             return false;
         }
         String hashedNewPassword = DigestUtils.md5DigestAsHex(newPassword.getBytes());
-        return userMapper.updatePassword(id, hashedNewPassword) > 0;
+        if (userMapper.updatePassword(id, hashedNewPassword) > 0) {
+            authService.bumpVersion(id); // 改密后所有旧 token 失效
+            return true;
+        }
+        return false;
     }
 
     @Override
@@ -92,7 +99,11 @@ public class UserServiceImpl implements UserService {
             return false;
         }
         String hashedPassword = DigestUtils.md5DigestAsHex(newPassword.getBytes());
-        return userMapper.updatePassword(user.getId(), hashedPassword) > 0;
+        if (userMapper.updatePassword(user.getId(), hashedPassword) > 0) {
+            authService.bumpVersion(user.getId());
+            return true;
+        }
+        return false;
     }
 
     @Override
@@ -102,13 +113,21 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public boolean updateUserStatus(Long id, Integer status) {
-        return userMapper.updateStatus(id, status) > 0;
+        if (userMapper.updateStatus(id, status) > 0) {
+            if (status != null && status == 0) authService.bumpVersion(id); // 封禁：旧 token 立即失效
+            return true;
+        }
+        return false;
     }
 
     @Override
     public boolean resetUserPassword(Long id, String newPassword) {
         String hashedPassword = DigestUtils.md5DigestAsHex(newPassword.getBytes());
-        return userMapper.updatePassword(id, hashedPassword) > 0;
+        if (userMapper.updatePassword(id, hashedPassword) > 0) {
+            authService.bumpVersion(id); // 管理员重置密码：该用户所有设备下线
+            return true;
+        }
+        return false;
     }
 
     @Override

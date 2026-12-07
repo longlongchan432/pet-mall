@@ -67,6 +67,13 @@ jwt:
   secret: ${JWT_SECRET:pleaseChangeThisJwtSecretBeforeDeploy}   # 务必改为随机强密钥，切勿使用默认值（否则可伪造登录令牌）
   expiration: 86400000 # 24小时
 
+# 登录安全：Redis 爆破防护 + token 版本号（docs/auth-redis-optimization-v1.md）
+auth:
+  login:
+    max-fail: 5               # 15 分钟内失败几次触发锁定
+    lock-minutes: 30          # 锁定时长
+    fail-window-minutes: 15   # 失败计数滑动窗口
+
 # 订单配置
 order:
   pay:
