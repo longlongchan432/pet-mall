@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.Date;
+import java.util.Map;
 
 /**
  * 银联支付业务层。入账逻辑与支付宝同构（金额校验→幂等→条件状态机），
@@ -108,6 +109,25 @@ public class UnionpayServiceImpl implements UnionpayService {
         }
         log.info("银联支付成功 orderNo={} queryId={} amount={}", orderNo, queryId, amount);
         return UnionpayPayResult.PAID;
+    }
+
+    @Override
+    public boolean syncFromUnionpay(String orderNo) {
+        try {
+            Map<String, String> resp = gateway.query(orderNo);
+            if (resp == null) return false;
+            // 银联金额单位是分；respCode=00 由 gateway.query 保证
+            BigDecimal amount = new BigDecimal(resp.get("txnAmt")).divide(new BigDecimal("100"));
+            UnionpayPayResult result = confirmPayment(orderNo, resp.get("queryId"), amount);
+            if (result == UnionpayPayResult.PAID) {
+                log.info("银联查单补偿入账 orderNo={} queryId={}", orderNo, resp.get("queryId"));
+                return true;
+            }
+            return false;
+        } catch (Exception e) {
+            log.debug("银联查单补偿失败 orderNo={}: {}", orderNo, e.getMessage());
+            return false;
+        }
     }
 
     /** 落异常流水。银联侧自动退款接口本次不接（明确不做），handled=0 等人工核对。 */

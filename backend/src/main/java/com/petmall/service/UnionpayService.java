@@ -14,5 +14,8 @@ public interface UnionpayService {
      */
     UnionpayPayResult confirmPayment(String orderNo, String queryId, BigDecimal amount);
 
+    /** 主动向银联查单并同步；通知丢失时前端轮询/定时任务调用。返回是否确认入账。 */
+    boolean syncFromUnionpay(String orderNo);
+
     enum UnionpayPayResult { PAID, DUPLICATE, ANOMALY }
 }

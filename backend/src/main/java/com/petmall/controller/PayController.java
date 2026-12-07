@@ -205,12 +205,21 @@ public class PayController {
     @GetMapping("/status/{orderNo}")
     public Result<Map<String, Object>> status(@PathVariable String orderNo, HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");
+        Integer role = (Integer) request.getAttribute("role");
         Order order = orderService.getOrderByOrderNo(orderNo);
-        if (order == null || !order.getUserId().equals(userId)) {
+        // 管理员可查任意订单（客服处理"钱付了订单没更新"时需要查单补账）
+        boolean isAdmin = role != null && role == 2;
+        if (order == null || (!isAdmin && !order.getUserId().equals(userId))) {
             return Result.error("订单不存在或无权限");
         }
-        if (order.getStatus() != null && order.getStatus() == 0 && alipayProperties.isReady()) {
-            orderService.syncAlipayPayment(orderNo);
+        if (order.getStatus() != null && order.getStatus() == 0) {
+            if (alipayProperties.isReady()) orderService.syncAlipayPayment(orderNo);
+            // 银联后台通知可能丢失（用户付款成功但订单没变）——查单兜底
+            Payment pending = paymentMapper.selectByOrderId(order.getId());
+            if (pending != null && Integer.valueOf(5).equals(pending.getPaymentMethod())
+                    && pending.getStatus() != null && pending.getStatus() == 0) {
+                unionpayService.syncFromUnionpay(orderNo);
+            }
         }
         Order fresh = orderService.getOrderById(order.getId());
         Payment payment = paymentMapper.selectByOrderId(order.getId());

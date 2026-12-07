@@ -7,8 +7,13 @@ import org.springframework.stereotype.Component;
 
 import javax.annotation.PostConstruct;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.math.BigDecimal;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.MessageDigest;
@@ -20,6 +25,7 @@ import java.security.cert.X509Certificate;
 import java.text.SimpleDateFormat;
 import java.util.Base64;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -175,6 +181,67 @@ public class UnionpayGateway {
         } catch (Exception e) {
             log.warn("银联通知验签异常: {}", e.getMessage());
             return false;
+        }
+    }
+
+    /**
+     * 主动查单（交易状态查询）。回调丢失时前端轮询/定时任务调用，
+     * 避免"钱付了订单没变"（docs/unionpay-v1.md）。
+     * 返回：respCode=00 且 txnAmt>0 时，Map 含 orderId/queryId/txnAmt(分)/respCode；否则 null。
+     */
+    public Map<String, String> query(String orderNo) {
+        if (!isReady()) return null;
+        try {
+            Map<String, String> p = new TreeMap<>();
+            p.put("version", "5.1.0");
+            p.put("encoding", "UTF-8");
+            p.put("signMethod", "01");
+            p.put("txnType", "00");        // 查询交易
+            p.put("txnSubType", "00");
+            p.put("bizType", "000000");
+            p.put("channelType", "07");
+            p.put("accessType", "0");
+            p.put("merId", merId);
+            p.put("orderId", orderNo);
+            p.put("txnTime", new SimpleDateFormat("yyyyMMddHHmmss").format(new Date()));
+            p.put("certId", certId);
+            sign(p);
+
+            StringBuilder body = new StringBuilder();
+            for (Map.Entry<String, String> e : p.entrySet()) {
+                if (body.length() > 0) body.append("&");
+                body.append(URLEncoder.encode(e.getKey(), "UTF-8")).append("=")
+                    .append(URLEncoder.encode(e.getValue(), "UTF-8"));
+            }
+            HttpURLConnection conn = (HttpURLConnection) new URL(queryUrl).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(10000);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            // 银联响应是 form-urlencoded 的一整行 key=value&key=value（PEM 证书里含换行），
+            // 必须按 & 切分，不能按行读（按行会把整行当成一个 key → 解析全错）
+            Map<String, String> resp = new HashMap<>();
+            String raw;
+            try (InputStream in = conn.getInputStream()) {
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096]; int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                raw = bos.toString("UTF-8");
+            }
+            for (String pair : raw.split("&")) {
+                int i = pair.indexOf('=');
+                if (i > 0) resp.put(pair.substring(0, i), pair.substring(i + 1));
+            }
+            log.debug("银联查单响应 orderNo={} respCode={} queryId={}",
+                      orderNo, resp.get("respCode"), resp.get("queryId"));
+            return "00".equals(resp.get("respCode")) && resp.get("queryId") != null ? resp : null;
+        } catch (Exception e) {
+            log.debug("银联查单未成功 orderNo={}: {}", orderNo, e.getMessage());
+            return null;
         }
     }
 

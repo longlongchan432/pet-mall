@@ -422,6 +422,19 @@ export default {
         const res = await api.get('/order/list')
         if (res.code === 200) {
           this.orders = res.data
+          // 银联后台通知可能丢失：页面加载时对待支付订单静默查单，
+          // 查到已付款就刷新状态（后端 /pay/status 会按 payment_method 选银联查单）
+          const pending = this.orders.filter(o => o.status === 0)
+          if (pending.length) {
+            const results = await Promise.all(pending.map(o =>
+              api.get(`/pay/status/${o.orderNo}`).then(r => r.code === 200 && r.data && r.data.paid).catch(() => false)
+            ))
+            if (results.some(Boolean)) {
+              const fresh = await api.get('/order/list')
+              if (fresh.code === 200) this.orders = fresh.data
+              this.$message.success('检测到一笔订单已支付成功')
+            }
+          }
           if (this.activeTab !== 'all') {
             this.orders = this.orders.filter(o => o.status === parseInt(this.activeTab))
           }
