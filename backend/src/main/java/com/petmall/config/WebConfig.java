@@ -37,6 +37,7 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/**")
                 .excludePathPatterns("/user/login", "/user/register", "/user/public/**",
+                        "/user/sms/**", "/user/phone/**",   // 手机号验证码登录/注册/重置：公开接口
                         "/product/public/**", "/category/public/**", "/file/upload", "/upload/**",
                         "/review/product/**", "/review/summary/**",
                         // 秒杀活动列表：商品详情页要展示秒杀入口，未登录也能看（点抢购时再要求登录）

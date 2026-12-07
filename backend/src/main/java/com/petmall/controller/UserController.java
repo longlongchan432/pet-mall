@@ -6,6 +6,7 @@ import com.petmall.entity.RechargeRecord;
 import com.petmall.entity.User;
 import com.petmall.mapper.RechargeRecordMapper;
 import com.petmall.service.AuthService;
+import com.petmall.service.PhoneAuthService;
 import com.petmall.service.UserService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
@@ -23,6 +24,8 @@ public class UserController {
     private UserService userService;
     @Autowired
     private AuthService authService;
+    @Autowired
+    private PhoneAuthService phoneAuthService;
     @Autowired
     private JwtUtil jwtUtil;
     // 注入RechargeRecordMapper
@@ -66,6 +69,45 @@ public class UserController {
         Long userId = (Long) request.getAttribute("userId");
         authService.bumpVersion(userId);
         return Result.success("已退出登录");
+    }
+
+    // ── 手机号验证码（docs/phone-auth-v1.md）──────────────────
+
+    /** 发送短信验证码（有阿里云凭据发真短信，否则 Log 降级）。 */
+    @PostMapping("/sms/send")
+    public Result<String> sendSmsCode(@RequestBody Map<String, String> params) {
+        String err = phoneAuthService.sendCode(params.get("phone"), params.get("scene"));
+        return err == null ? Result.success("验证码已发送") : Result.error(err);
+    }
+
+    /** 手机号验证码登录（未注册手机号自动注册）。 */
+    @PostMapping("/phone/login")
+    public Result<Map<String, Object>> phoneLogin(@RequestBody Map<String, String> params) {
+        try {
+            return Result.success(phoneAuthService.loginWithCode(
+                    params.get("phone"), params.get("code")));
+        } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 手机号注册（已注册则拒绝）。 */
+    @PostMapping("/phone/register")
+    public Result<Map<String, Object>> phoneRegister(@RequestBody Map<String, String> params) {
+        try {
+            return Result.success(phoneAuthService.registerWithCode(
+                    params.get("phone"), params.get("code"), params.get("password")));
+        } catch (RuntimeException e) {
+            return Result.error(e.getMessage());
+        }
+    }
+
+    /** 手机号重置密码。 */
+    @PostMapping("/phone/reset-password")
+    public Result<String> phoneResetPassword(@RequestBody Map<String, String> params) {
+        String err = phoneAuthService.resetPasswordWithCode(
+                params.get("phone"), params.get("code"), params.get("newPassword"));
+        return err == null ? Result.success("密码重置成功") : Result.error(err);
     }
 
     /** 取真实 IP：容器经 nginx 反代，优先 X-Forwarded-For 第一段。 */

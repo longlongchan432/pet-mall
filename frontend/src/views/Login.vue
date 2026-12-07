@@ -13,7 +13,11 @@
         <h2>欢迎回来</h2>
         <p class="subtitle">登录您的账户以继续</p>
       </div>
-      <el-form :model="form" :rules="rules" ref="loginForm" label-width="0" class="login-form">
+      <el-tabs v-model="loginMode" class="login-tabs">
+        <el-tab-pane label="账号登录" name="account"></el-tab-pane>
+        <el-tab-pane label="手机号登录" name="phone"></el-tab-pane>
+      </el-tabs>
+      <el-form v-if="loginMode === 'account'" :model="form" :rules="rules" ref="loginForm" label-width="0" class="login-form">
         <el-form-item prop="username">
           <el-input 
             v-model="form.username" 
@@ -49,6 +53,25 @@
           <el-button type="text" @click="$router.push('/register')" class="link-btn">立即注册</el-button>
         </div>
       </el-form>
+
+      <el-form v-else :model="phoneForm" :rules="phoneRules" ref="phoneForm" label-width="0" class="login-form">
+        <el-form-item prop="phone">
+          <el-input v-model="phoneForm.phone" placeholder="请输入手机号" prefix-icon="el-icon-mobile-phone" size="large" maxlength="11"></el-input>
+        </el-form-item>
+        <el-form-item prop="code">
+          <el-input v-model="phoneForm.code" placeholder="请输入验证码" prefix-icon="el-icon-key" size="large" maxlength="6" @keyup.enter.native="handlePhoneLogin">
+            <el-button slot="append" :disabled="countdown > 0" @click="sendCode" class="code-btn">
+              {{ countdown > 0 ? countdown + 's 后重发' : '获取验证码' }}
+            </el-button>
+          </el-input>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" @click="handlePhoneLogin" :loading="phoneLoading" class="login-btn" size="large">
+            {{ phoneLoading ? '登录中...' : '登录 / 注册' }}
+          </el-button>
+        </el-form-item>
+        <div class="tip-line">未注册的手机号验证后自动注册</div>
+      </el-form>
     </div>
   </div>
 </template>
@@ -68,8 +91,27 @@ export default {
         username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
         password: [{ required: true, message: '请输入密码', trigger: 'blur' }]
       },
-      loading: false
+      loading: false,
+      // 手机号登录
+      loginMode: 'account',
+      phoneForm: { phone: '', code: '' },
+      phoneRules: {
+        phone: [
+          { required: true, message: '请输入手机号', trigger: 'blur' },
+          { pattern: /^1[3-9]\d{9}$/, message: '手机号格式不正确', trigger: 'blur' }
+        ],
+        code: [
+          { required: true, message: '请输入验证码', trigger: 'blur' },
+          { pattern: /^\d{6}$/, message: '验证码为 6 位数字', trigger: 'blur' }
+        ]
+      },
+      phoneLoading: false,
+      countdown: 0,
+      countdownTimer: null
     }
+  },
+  beforeDestroy() {
+    if (this.countdownTimer) clearInterval(this.countdownTimer)
   },
   methods: {
     async handleLogin() {
@@ -89,6 +131,42 @@ export default {
           } finally {
             this.loading = false
           }
+        }
+      })
+    },
+    async sendCode() {
+      try {
+        const valid = await new Promise(resolve => this.$refs.phoneForm.validateField('phone', err => resolve(!err)))
+        if (!valid) return
+        const res = await api.post('/user/sms/send', { phone: this.phoneForm.phone, scene: 'login' })
+        if (res.code === 200) {
+          this.$message.success('验证码已发送，请查看后端控制台日志')
+          this.countdown = 60
+          this.countdownTimer = setInterval(() => {
+            this.countdown--
+            if (this.countdown <= 0) clearInterval(this.countdownTimer)
+          }, 1000)
+        } else {
+          this.$message.error(res.message || '发送失败')
+        }
+      } catch (e) {
+        this.$message.error('发送失败')
+      }
+    },
+    async handlePhoneLogin() {
+      this.$refs.phoneForm.validate(async (valid) => {
+        if (!valid) return
+        this.phoneLoading = true
+        try {
+          await this.$store.dispatch('phoneLogin', {
+            phone: this.phoneForm.phone, code: this.phoneForm.code
+          })
+          this.$message.success('登录成功')
+          this.$router.push('/')
+        } catch (e) {
+          this.$message.error(e.message || '登录失败')
+        } finally {
+          this.phoneLoading = false
         }
       })
     }
@@ -284,5 +362,10 @@ export default {
 .link-btn:hover {
   color: #764ba2;
 }
+
+.login-tabs >>> .el-tabs__header { margin-bottom: 22px; }
+.login-tabs >>> .el-tabs__item { font-size: 15px; }
+.code-btn { padding: 0 12px; font-size: 13px; }
+.tip-line { text-align: center; font-size: 12px; color: #909399; margin-top: 6px; }
 </style>
 

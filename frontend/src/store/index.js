@@ -38,6 +38,15 @@ export default new Vuex.Store({
       }
       return false
     },
+    async phoneLogin({ commit }, { phone, code }) {
+      const res = await api.post('/user/phone/login', { phone, code })
+      if (res.code === 200) {
+        commit('SET_TOKEN', res.data.token)
+        commit('SET_USER_INFO', res.data.user)
+        return true
+      }
+      throw new Error(res.message || '登录失败')
+    },
     async getUserInfo({ commit }) {
       const res = await api.get('/user/info')
       if (res.code === 200) {

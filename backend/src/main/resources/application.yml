@@ -74,6 +74,18 @@ auth:
     max-fail: 5               # 15 分钟内失败几次触发锁定
     lock-minutes: 30          # 锁定时长
     fail-window-minutes: 15   # 失败计数滑动窗口
+  sms:
+    code-ttl-minutes: 5       # 验证码有效期
+    send-interval-seconds: 60 # 同一手机号发送间隔（防轰炸）
+    max-verify-fails: 5       # 验证码最多错 5 次
+
+# 阿里云短信：留空则走 Log 降级（个人无法申请短信签名，生产配好凭据即启用真实发送）
+aliyun:
+  sms:
+    access-key-id: ${ALIYUN_SMS_KEY_ID:}
+    access-key-secret: ${ALIYUN_SMS_KEY_SECRET:}
+    sign-name: ${ALIYUN_SMS_SIGN:宠旅驿站}
+    template-code: ${ALIYUN_SMS_TEMPLATE:SMS_20785639}
 
 # 订单配置
 order:
