@@ -1,11 +1,13 @@
-"""RAG 检索层：DashScope embedding + Milvus 向量检索（docs/rag-v1.md）。
+"""RAG 检索层：硅基流动 embedding + Milvus 向量检索（docs/rag-v1.md）。
 
 设计要点：
 - 上层 rag_search(query, top_k) 一个函数，失败一律返回带 error 的 dict，不抛异常；
 - 没配 key / 额度不足 / Milvus 连不上 / collection 不存在 → 都降级，模型走 Function Calling；
-- embedding 用 OpenAI 兼容接口（项目已有 openai SDK），向量检索用 pymilvus。
+- embedding 用 OpenAI 兼容接口（项目已有 openai SDK），向量检索用 pymilvus；
+- 蓝绿集合：_active_collection 内存指针，重建写时间戳集合后原子切换，用户查询零空窗（§12）。
 """
 import logging
+import time
 
 import config
 
@@ -14,6 +16,34 @@ log = logging.getLogger(__name__)
 _embed_client = None
 _embed_failed = False
 _milvus_failed = False
+
+# §12 蓝绿切换：当前生效的 collection 名（启动时从本地文件恢复）
+_active_collection = None
+_refreshing = False
+from pathlib import Path
+_ACTIVE_FILE = Path(__file__).parent / "data" / "rag_active.txt"   # /app/data 已在 compose 挂载卷
+
+
+def _read_active_file() -> str:
+    """从本地小文件读当前生效的 collection 名（容器重启不丢）。"""
+    try:
+        return _ACTIVE_FILE.read_text(encoding="utf-8").strip()
+    except Exception:
+        return ""
+
+
+def current_collection() -> str:
+    """当前生效的 collection 名（未初始化时从文件读，再回退到配置默认名）。"""
+    return _active_collection or _read_active_file() or config.RAG_COLLECTION
+
+
+def switch_active(new_name: str) -> None:
+    """原子切换生效集合：先落盘再改内存指针。"""
+    global _active_collection
+    _ACTIVE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    _ACTIVE_FILE.write_text(new_name, encoding="utf-8")
+    _active_collection = new_name
+    log.info("RAG 生效集合切换为 %s", new_name)
 
 
 def _get_embed_client():
@@ -74,9 +104,10 @@ def _milvus_collection(connect_only=False):
                                 timeout=3)
         if connect_only:
             return True
-        if not utility.has_collection(config.RAG_COLLECTION, using=alias):
+        name = current_collection()
+        if not utility.has_collection(name, using=alias):
             return None
-        return Collection(config.RAG_COLLECTION, using=alias)
+        return Collection(name, using=alias)
     except Exception as e:
         log.warning("Milvus 连接失败，RAG 降级: %s", str(e)[:200])
         _milvus_failed = True
@@ -124,19 +155,79 @@ def rag_search(query: str, top_k: int = 5) -> dict:
         return {"error": "知识库检索失败，请稍后再试"}
 
 
+def refresh_if_stale(force: bool = False) -> bool:
+    """后台刷新知识库（§12）：写时间戳新集合 → 原子切换 → 删旧集合。
+
+    返回是否完成刷新。正在刷新时直接跳过（防重叠）；失败时旧集合继续服务。
+    """
+    global _refreshing
+    if _refreshing and not force:
+        log.info("RAG 刷新正在进行，跳过本次触发")
+        return False
+    if not config.DASHSCOPE_EMBED_KEY:
+        log.info("未配置 embedding key，跳过 RAG 刷新")
+        return False
+    _refreshing = True
+    old = current_collection()
+    new = f"petmall_rag_{time.strftime('%Y%m%d_%H%M%S')}"
+    try:
+        import build_rag_index as builder
+        products = builder.fetch_products()
+        chunks = builder.build_chunks(products)
+        if not chunks:
+            log.warning("RAG 刷新：无有效数据，跳过")
+            return False
+        builder.write_milvus(chunks, collection_name=new)   # 写新集合，不碰旧库
+        switch_active(new)                                   # 原子切换（毫秒级）
+
+        # 切完后清理旧集合（保留一个上一代，防误删）
+        from pymilvus import connections, utility
+        alias = "petmall_rag_cleanup"
+        if alias not in connections.list_connections():
+            connections.connect(alias=alias, host=config.MILVUS_HOST, port=config.MILVUS_PORT, timeout=3)
+        cols = utility.list_collections(using=alias)
+        rags = sorted([c for c in cols if c.startswith("petmall_rag_")])
+        for stale in rags[:-2]:        # 只保留最新 2 个（当前 + 上一代）
+            try:
+                utility.drop_collection(stale, using=alias)
+                log.info("清理旧 RAG 集合 %s", stale)
+            except Exception as e:
+                log.debug("清理旧集合失败 %s: %s", stale, e)
+        log.info("RAG 刷新完成：%d chunks → %s（旧 %s）", len(chunks), new, old)
+        return True
+    except Exception as e:
+        log.warning("RAG 刷新失败，旧集合 %s 继续服务: %s", old, str(e)[:200])
+        # 新集合可能写了一部分，清掉避免残留
+        try:
+            from pymilvus import connections, utility
+            alias = "petmall_rag_cleanup"
+            if alias not in connections.list_connections():
+                connections.connect(alias=alias, host=config.MILVUS_HOST, port=config.MILVUS_PORT, timeout=3)
+            if utility.has_collection(new, using=alias):
+                utility.drop_collection(new, using=alias)
+        except Exception:
+            pass
+        return False
+    finally:
+        _refreshing = False
+
+
 def health() -> dict:
     """调试用：embedding 与 Milvus 的连通状态。"""
     return {
         "embed_key_configured": bool(config.DASHSCOPE_EMBED_KEY),
         "embed_failed": _embed_failed,
         "milvus": "ok" if _milvus_collection(connect_only=True) else "unavailable",
-        "collection": config.RAG_COLLECTION,
+        "collection": current_collection(),
+        "refreshing": _refreshing,
     }
 
 
 def _reset_for_test():
     """仅供自测：重置失败标志和客户端缓存。"""
-    global _embed_client, _embed_failed, _milvus_failed
+    global _embed_client, _embed_failed, _milvus_failed, _active_collection, _refreshing
     _embed_client = None
     _embed_failed = False
     _milvus_failed = False
+    _active_collection = None
+    _refreshing = False

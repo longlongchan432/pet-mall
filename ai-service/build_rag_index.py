@@ -71,13 +71,17 @@ def build_chunks(products):
     return chunks
 
 
-def write_milvus(chunks):
-    """批量 embedding + 写入 Milvus collection。"""
+def write_milvus(chunks, collection_name=None):
+    """批量 embedding + 写入 Milvus collection。
+
+    collection_name=None 时走旧行为（drop 默认集合重建，手动脚本用）；
+    传名字时写新集合、不碰旧库（§12 蓝绿刷新用）。
+    """
     from pymilvus import connections, Collection, CollectionSchema, FieldSchema, DataType, utility
 
     alias = "petmall_rag_build"
     connections.connect(alias=alias, host=config.MILVUS_HOST, port=config.MILVUS_PORT, timeout=10)
-    name = config.RAG_COLLECTION
+    name = collection_name or config.RAG_COLLECTION
     if utility.has_collection(name, using=alias):
         utility.drop_collection(name, using=alias)
 
@@ -135,6 +139,13 @@ def main():
         print("无数据，跳过")
         return
     write_milvus(chunks)
+    # 手动重建后也切指针到新集合（write_milvus drop 重建的是同一名字，切不切都一样，保持一致）
+    if hasattr(config, "RAG_COLLECTION"):
+        try:
+            import rag
+            rag.switch_active(config.RAG_COLLECTION)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

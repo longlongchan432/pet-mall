@@ -440,6 +440,25 @@ def test_rate_limit_logic():
         ratelimit._failed = False
 
 
+def test_rag_collection_switch():
+    """蓝绿切换：current_collection 读文件/内存指针，切换后只读新名。"""
+    old = rag._active_collection
+    old_file = rag._ACTIVE_FILE.read_text(encoding="utf-8") if rag._ACTIVE_FILE.exists() else ""
+    try:
+        rag._active_collection = None
+        assert rag.current_collection(), "应回退到配置默认集合"
+        rag.switch_active("petmall_rag_test_switch")
+        assert rag.current_collection() == "petmall_rag_test_switch", "切换后指针未更新"
+        assert rag._ACTIVE_FILE.read_text(encoding="utf-8").strip() == "petmall_rag_test_switch"
+        print("PASS: RAG 蓝绿集合切换（内存指针+落盘）正常")
+    finally:
+        rag._active_collection = old
+        if old_file:
+            rag._ACTIVE_FILE.write_text(old_file, encoding="utf-8")
+        elif rag._ACTIVE_FILE.exists():
+            rag._ACTIVE_FILE.unlink()
+
+
 def test_rag_degrade():
     """RAG 降级：无 key / embedding 失败时不抛异常，返回 error 让模型走其它工具。"""
     old_key = config.DASHSCOPE_EMBED_KEY
@@ -468,4 +487,5 @@ if __name__ == "__main__":
     test_session_ownership()
     test_rate_limit_logic()
     test_rag_degrade()
+    test_rag_collection_switch()
     print("\n全部自检通过 [OK]")

@@ -112,6 +112,9 @@ services:
       REDIS_DB: ${REDIS_DB:-0}
       REDIS_PREFIX: ${REDIS_PREFIX:-petmall:ai:}
       AI_RATE_LIMIT_DAILY: ${AI_RATE_LIMIT_DAILY:-50}
+      # RAG 知识库：硅基流动免费 embedding key（写在宿主机 .env，不入库）
+      DASHSCOPE_EMBED_KEY: ${DASHSCOPE_EMBED_KEY:-}
+      DASHSCOPE_EMBED_BASE: ${DASHSCOPE_EMBED_BASE:-https://api.siliconflow.cn/v1}
     depends_on:
       - petmall-backend
       - petmall-redis

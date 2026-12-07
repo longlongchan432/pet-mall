@@ -24,10 +24,27 @@ from sse_starlette.sse import EventSourceResponse
 import config
 import memory
 import ratelimit
+import rag
 from agent import run_agent
 from mall_tools import fetch_order, fetch_product_card, resolve_user_id, resolve_user_role
 
 app = FastAPI(title="宠旅驿站 AI 导购服务")
+
+
+@app.on_event("startup")
+async def _rag_background_refresh():
+    """§12：服务启动 + 每 6 小时后台刷新 RAG 知识库（不阻塞请求）。"""
+    async def loop():
+        # 启动后先等 3 秒，让 Milvus/后端都就绪
+        await asyncio.sleep(3)
+        while True:
+            try:
+                await asyncio.to_thread(rag.refresh_if_stale)
+            except Exception as e:
+                print(f"[rag-refresh] 后台刷新异常: {e}")
+            await asyncio.sleep(6 * 3600)
+
+    asyncio.create_task(loop())
 
 # 前端独立端口（8081）访问，开发期全放行
 app.add_middleware(
