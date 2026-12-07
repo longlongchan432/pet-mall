@@ -35,5 +35,10 @@ REDIS_PASSWORD = os.environ.get("REDIS_PASSWORD", "")
 REDIS_DB = int(os.environ.get("REDIS_DB", "0"))
 REDIS_PREFIX = os.environ.get("REDIS_PREFIX", "petmall:ai:")
 
+# 记忆层 Redis 存储的 TTL（docs/ai-memory-v1.md §11）
+MEMORY_TTL_SESSION = int(os.environ.get("MEMORY_TTL_SESSION", 7 * 24 * 3600))   # 会话 7 天，对话时续期
+MEMORY_TTL_FACTS = int(os.environ.get("MEMORY_TTL_FACTS", 30 * 24 * 3600))      # 长期记忆 30 天
+MEMORY_KEY_PREFIX = REDIS_PREFIX + "mem:"
+
 # 每个身份（登录用户 / 未登录 IP）每天允许的对话轮数
 AI_RATE_LIMIT_DAILY = int(os.environ.get("AI_RATE_LIMIT_DAILY", "50"))

@@ -210,15 +210,16 @@ def test_cart_pet_tools_schemas():
 
 
 def _use_temp_memory():
-    """把 memory 指向临时文件并清进程缓存，返回临时目录（用完删）。"""
-    tmp = tempfile.TemporaryDirectory()
-    config.MEMORY_FILE = str(Path(tmp.name) / "memory.json")
-    memory._reset_for_test()
-    return tmp
+    """记忆测试用隔离的 Redis key 前缀，避免污染真实数据。返回 (原前缀, 临时前缀)。"""
+    original = config.MEMORY_KEY_PREFIX
+    temp_prefix = original + "test:"
+    config.MEMORY_KEY_PREFIX = temp_prefix
+    memory._reset_for_test()  # 清掉旧 key + 重置客户端缓存
+    return (original, temp_prefix)
 
 
 def _restore_memory():
-    config.MEMORY_FILE = str(Path(config.__file__).parent / "data" / "memory.json")
+    config.MEMORY_KEY_PREFIX = config.REDIS_PREFIX + "mem:"
     memory._reset_for_test()
 
 
@@ -229,11 +230,10 @@ def test_memory_roundtrip():
         memory.save_session("s1", 12, [{"role": "user", "content": "想买猫粮"}])
         assert memory.get_history("s1") == [{"role": "user", "content": "想买猫粮"}], "会话写读不一致"
         assert memory.get_session_user("s1") == "12", "会话归属用户未记录"
-        memory._reset_for_test()  # 模拟重启
+        memory._reset_for_test(clear_keys=False)  # 模拟进程重启：只断连接，不清 Redis 数据
         assert memory.get_history("s1") == [{"role": "user", "content": "想买猫粮"}], "重启后会话丢失"
         print("PASS: 会话记忆落盘，模拟重启后仍可读回")
     finally:
-        tmp.cleanup()
         _restore_memory()
 
 
@@ -256,7 +256,6 @@ def test_memory_dedupe_and_cap():
         assert facts[-1]["text"] == f"事实{config.MAX_FACTS + 4}", "最新事实不在末尾"
         print("PASS: 记忆去重与上限裁剪正常")
     finally:
-        tmp.cleanup()
         _restore_memory()
 
 
@@ -276,7 +275,6 @@ def test_memory_forget():
         assert memory.get_facts("7") == [], "全清后仍有残留"
         print("PASS: 记忆关键词删除与全清正常")
     finally:
-        tmp.cleanup()
         _restore_memory()
 
 
@@ -326,7 +324,6 @@ def test_memory_injection_and_local_tools():
         assert ("memory", "已记住") in events, f"未上报记忆事件: {events}"
         print("PASS: 长期记忆注入 + save_memory 本地执行落盘")
     finally:
-        tmp.cleanup()
         _restore_memory()
 
 
@@ -380,7 +377,6 @@ def test_session_ownership():
         assert memory.delete_session("s-anon", None)["ok"] is True, "未登录用户删自己的会话失败"
         print("PASS: 会话归属过滤 + 越权删除被拒 + 物理删除生效")
     finally:
-        tmp.cleanup()
         _restore_memory()
 
 
