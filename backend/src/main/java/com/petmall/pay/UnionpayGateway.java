@@ -125,23 +125,53 @@ public class UnionpayGateway {
     }
 
     /**
-     * 验签后台通知：银联用其私钥签名，商户用根证书公钥验。
-     * 银联通知的签名规则与请求一致（除 signature 外字段升序拼串 → SHA-256摘要16进制 → 签名）。
+     * 验签后台通知：银联 5.1.0 通知带自己的签名公钥证书（signPubKeyCert），
+     * 必须用那个证书里的公钥验签——本地 root.cer 是验证证书链用的，不是直接验签用的。
+     * 签名规则与请求一致（除 signature 外字段升序拼串 → SHA-256摘要16进制 → SHA256withRSA）。
      */
     public boolean verifyNotify(Map<String, String> params) {
-        if (unionpayPublicKey == null) {
-            log.warn("银联根证书未配置，无法验签通知");
+        String signature = params.get("signature");
+        if (signature == null || signature.isEmpty()) {
+            log.warn("银联通知缺少 signature");
             return false;
         }
-        String signature = params.get("signature");
-        if (signature == null || signature.isEmpty()) return false;
         try {
+            // ① 优先用通知里带的银联签名证书（5.1.0 标准做法）
+            PublicKey verifyKey = null;
+            String certStr = params.get("signPubKeyCert");
+            if (certStr != null && !certStr.trim().isEmpty()) {
+                try {
+                    String pem = certStr.contains("BEGIN CERTIFICATE")
+                            ? certStr
+                            : "-----BEGIN CERTIFICATE-----\n" + certStr.replaceAll("(.{64})", "$1\n")
+                              + "\n-----END CERTIFICATE-----";
+                    CertificateFactory cf = CertificateFactory.getInstance("X.509");
+                    X509Certificate cert = (X509Certificate) cf.generateCertificate(
+                            new ByteArrayInputStream(pem.getBytes(StandardCharsets.UTF_8)));
+                    verifyKey = cert.getPublicKey();
+                    log.debug("银联通知验签使用 signPubKeyCert 公钥");
+                } catch (Exception e) {
+                    log.warn("解析 signPubKeyCert 失败，降级用本地 root: {}", e.getMessage());
+                }
+            }
+            if (verifyKey == null) verifyKey = unionpayPublicKey;
+            if (verifyKey == null) {
+                log.warn("银联通知无可用验签公钥（signPubKeyCert 解析失败且本地 root 未配置）");
+                return false;
+            }
+
+            // ② 验签（字段拼接时可包含 signPubKeyCert——SDK 的 coverMap2String 不排除它）
             String data = joinForSign(params);
             byte[] digest = sha256HexBytes(data);
             Signature sig = Signature.getInstance("SHA256withRSA");
-            sig.initVerify(unionpayPublicKey);
+            sig.initVerify(verifyKey);
             sig.update(digest);
-            return sig.verify(Base64.getDecoder().decode(signature));
+            boolean ok = sig.verify(Base64.getDecoder().decode(signature));
+            if (!ok) {
+                log.warn("银联通知验签失败 orderId={} 使用证书={} 待验签串={}",
+                         params.get("orderId"), certStr != null ? "signPubKeyCert" : "localRoot", data);
+            }
+            return ok;
         } catch (Exception e) {
             log.warn("银联通知验签异常: {}", e.getMessage());
             return false;
