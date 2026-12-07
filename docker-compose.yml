@@ -66,11 +66,15 @@ services:
         condition: service_healthy
     environment:
       TZ: Asia/Shanghai
-      # 同机共享目录：后端把图直接写进宿主 /srv/petmall/upload（下面 bind mount 进来），
-      # 不再走 SFTP —— 同一台机器上还 SSH 连自己是多余的一跳。跨机部署见教程 §9。
-      # FILE_UPLOAD_PATH 覆盖 application.yml 的 file.upload.path（Spring 宽松绑定，已实测）
-      FILE_STORAGE_TYPE: local
+      # 图片存阿里云 OSS（新图完整 URL；老图 /upload/xxx.png 仍走下面共享目录的 nginx）
+      # 要回滚到本地目录，改成 FILE_STORAGE_TYPE: local 即可，不用改代码
+      FILE_STORAGE_TYPE: oss
       FILE_UPLOAD_PATH: /srv/petmall/upload/
+      ALIYUN_OSS_ENDPOINT: ${ALIYUN_OSS_ENDPOINT:-https://oss-cn-beijing.aliyuncs.com}
+      ALIYUN_OSS_BUCKET: ${ALIYUN_OSS_BUCKET:-java-aichenshilin}
+      ALIYUN_OSS_KEY_ID: ${ALIYUN_OSS_KEY_ID:-}
+      ALIYUN_OSS_KEY_SECRET: ${ALIYUN_OSS_KEY_SECRET:-}
+      ALIYUN_OSS_URL_PREFIX: ${ALIYUN_OSS_URL_PREFIX:-https://java-aichenshilin.oss-cn-beijing.aliyuncs.com}
       # 容器里的 localhost 是容器自己，数据库必须用 compose 服务名
       SPRING_DATASOURCE_URL: jdbc:mysql://petmall-mysql:3306/pet_mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
       # 支付宝沙箱：容器里没有 application-local.yml，全部由 .env 注入

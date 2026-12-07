@@ -121,6 +121,13 @@ file:
     remote-dir: ${FILE_SFTP_DIR:/srv/petmall/upload}
     # 留空 = 不校验主机指纹（仅开发，启动日志会 WARN）；生产用 ssh-keyscan 生成后填这里
     known-hosts: ${FILE_SFTP_KNOWN_HOSTS:}
+  oss:
+    # file.storage.type=oss 时生效；真实 AK/SK 从环境变量注入，不入库（docs/oss-image-store-v1.md）
+    endpoint: ${ALIYUN_OSS_ENDPOINT:https://oss-cn-beijing.aliyuncs.com}
+    bucket: ${ALIYUN_OSS_BUCKET:java-aichenshilin}
+    access-key-id: ${ALIYUN_OSS_KEY_ID:}
+    access-key-secret: ${ALIYUN_OSS_KEY_SECRET:}
+    url-prefix: ${ALIYUN_OSS_URL_PREFIX:https://java-aichenshilin.oss-cn-beijing.aliyuncs.com}
 
 # 支付宝沙箱（电脑网站支付）。真实凭据只写 application-local.yml 或环境变量，不入库
 alipay:
