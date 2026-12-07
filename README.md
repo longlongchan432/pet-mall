@@ -475,6 +475,7 @@ AI 服务采用三重防编造机制：
 | 工具 | 说明 | 调用方式 |
 |------|------|----------|
 | `search_products(keyword)` | 按关键词搜索商品 | HTTP 调用后端 |
+| `rag_search(query, top_k?)` | **语义检索**商品描述与评价（关键词搜不到时用） | 本地执行：硅基流动 embedding + Milvus 向量库 |
 | `get_product_detail(product_id)` | 查询商品详情 | HTTP 调用后端 |
 | `get_product_reviews(product_id)` | 商品评价概况（均分/星级分布/最近评价原文），用于 AI 总结口碑 | HTTP 调用后端 |
 | `recommend_hot_products(category_id?)` | 推荐热门商品 | 本地执行 |
@@ -496,6 +497,21 @@ AI 服务采用三重防编造机制：
 | `forget_memory(keyword?, all?)` | 删除用户长期记忆 | 本地执行 |
 
 > 下单、支付、退款**没有**做成工具：这三个动作涉及扣款与库存，AI 只负责整理商品/数量/地址/可用券并引导用户到订单页操作，避免模型一句话就把钱花掉。
+
+### AI 导购 RAG（语义检索）
+
+关键词搜索（`search_products`）只能匹配商品名——用户说"适合肠胃敏感猫咪的粮"时，商品名实际叫"肠道舒适型调理粮"，关键词搜不到。RAG 为此而生：
+
+```
+161 商品描述 + 117 评价 → 切片 278 条 → bge-m3 embedding → Milvus collection（IVF_FLAT / COSINE）
+用户问题 → embedding → 向量检索 Top-5 → 作为上下文注入 prompt → 模型基于真实片段回答
+```
+
+- **分工**：Function Calling 查结构化事实（价格/库存/订单），RAG 查非结构化知识（描述细节/口碑）；
+- **选型**：硅基流动 `BAAI/bge-m3`（**免费**、1024 维、OpenAI 兼容接口），向量存 **Milvus**（standalone 实测 644MiB，与六容器同网络）。原选 DashScope 因免费额度耗尽切换；
+- **防编造红线不变**：RAG 结果只是参考，商品 ID 必须先经 `get_product_detail` 确认才能由 `recommend_products` 定稿；无 key / 无索引时自动降级到纯 Function Calling；
+- **实测效果**："适合肠胃敏感猫咪的粮" → Top-1 命中"肠道舒适型调理粮"（描述含"益生菌/不软便"，score 0.75）、Top-2 是对应评价"换粮期一点没软便"（0.68），而关键词搜索该词返回空；
+- 建库脚本 `ai-service/build_rag_index.py`，重复执行幂等；设计细节见 `docs/rag-v1.md`（本地文档，不入库）。
 
 ### AI 导购记忆
 
