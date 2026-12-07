@@ -77,7 +77,7 @@ public class UserController {
     @PostMapping("/sms/send")
     public Result<String> sendSmsCode(@RequestBody Map<String, String> params) {
         String err = phoneAuthService.sendCode(params.get("phone"), params.get("scene"));
-        return err == null ? Result.success("验证码已发送") : Result.error(err);
+        return err == null ? Result.success("验证码已发送") : Result.error(400, err);
     }
 
     /** 手机号验证码登录（未注册手机号自动注册）。 */
@@ -87,7 +87,7 @@ public class UserController {
             return Result.success(phoneAuthService.loginWithCode(
                     params.get("phone"), params.get("code")));
         } catch (RuntimeException e) {
-            return Result.error(e.getMessage());
+            return Result.error(400, e.getMessage());
         }
     }
 
@@ -98,7 +98,7 @@ public class UserController {
             return Result.success(phoneAuthService.registerWithCode(
                     params.get("phone"), params.get("code"), params.get("password")));
         } catch (RuntimeException e) {
-            return Result.error(e.getMessage());
+            return Result.error(400, e.getMessage());
         }
     }
 
@@ -107,7 +107,7 @@ public class UserController {
     public Result<String> phoneResetPassword(@RequestBody Map<String, String> params) {
         String err = phoneAuthService.resetPasswordWithCode(
                 params.get("phone"), params.get("code"), params.get("newPassword"));
-        return err == null ? Result.success("密码重置成功") : Result.error(err);
+        return err == null ? Result.success("密码重置成功") : Result.error(400, err);
     }
 
     /** 取真实 IP：容器经 nginx 反代，优先 X-Forwarded-For 第一段。 */

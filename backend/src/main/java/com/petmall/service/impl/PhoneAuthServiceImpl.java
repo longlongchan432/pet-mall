@@ -147,11 +147,15 @@ public class PhoneAuthServiceImpl implements PhoneAuthService {
         redisson.getAtomicLong(FAILS + phone + ":" + scene).delete();
     }
 
-    /** 手机号自动注册：随机用户名 + 默认角色/状态。 */
+    /** 手机号自动注册：随机用户名 + 随机初始密码（DB 的 password NOT NULL）+ 默认角色/状态。 */
     private User createUser(String phone) {
         User user = new User();
         user.setPhone(phone);
         user.setUsername("pet_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10));
+        // 手机号用户没有设置密码，但 user.password 是 NOT NULL——给个随机值；
+        // 该用户走验证码登录，密码无实际用途，后续可通过重置密码设置。
+        user.setPassword(DigestUtils.md5DigestAsHex(
+                UUID.randomUUID().toString().getBytes()));
         user.setRole(0);
         user.setStatus(1);
         user.setCreateTime(new Date());

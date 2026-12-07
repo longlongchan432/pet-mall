@@ -115,7 +115,11 @@ class PhoneAuthServiceImplTest {
         java.util.Map<String, Object> r = service.loginWithCode("13800138000", "123456");
         assertEquals("jwt-token", r.get("token"));
         verify(codeBucket).delete();               // 防重放
-        verify(userMapper).insert(any(User.class)); // 自动注册
+        // 自动注册必须带非空密码（DB 的 password NOT NULL）
+        org.mockito.ArgumentCaptor<User> cap = org.mockito.ArgumentCaptor.forClass(User.class);
+        verify(userMapper).insert(cap.capture());
+        assertNotNull(cap.getValue().getPassword(), "自动注册不能留空密码，否则 DB 报 Column 'password' cannot be null");
+        assertEquals("13800138000", cap.getValue().getPhone());
     }
 
     @Test
