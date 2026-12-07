@@ -129,6 +129,15 @@ file:
     access-key-secret: ${ALIYUN_OSS_KEY_SECRET:}
     url-prefix: ${ALIYUN_OSS_URL_PREFIX:https://java-aichenshilin.oss-cn-beijing.aliyuncs.com}
 
+# 银联全渠道 5.1.0（docs/unionpay-v1.md）。证书路径由环境变量注入，证书文件不入库。
+unionpay:
+  mer-id: ${UNIONPAY_MER_ID:700000000000001}
+  cert-pfx: ${UNIONPAY_CERT_PFX:}
+  cert-pfx-pwd: ${UNIONPAY_CERT_PWD:000000}
+  cert-root: ${UNIONPAY_CERT_ROOT:}
+  return-url: ${UNIONPAY_RETURN_URL:http://192.168.100.129:8081/order-list}
+  notify-url: ${UNIONPAY_NOTIFY_URL:}
+
 # 支付宝沙箱（电脑网站支付）。真实凭据只写 application-local.yml 或环境变量，不入库
 alipay:
   app-id: ${ALIPAY_APP_ID:}

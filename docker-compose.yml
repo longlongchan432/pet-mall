@@ -75,6 +75,12 @@ services:
       ALIYUN_OSS_KEY_ID: ${ALIYUN_OSS_KEY_ID:-}
       ALIYUN_OSS_KEY_SECRET: ${ALIYUN_OSS_KEY_SECRET:-}
       ALIYUN_OSS_URL_PREFIX: ${ALIYUN_OSS_URL_PREFIX:-https://java-aichenshilin.oss-cn-beijing.aliyuncs.com}
+      # 银联支付：证书路径（文件由 volumes 只读挂进来），notify 走 cpolar
+      UNIONPAY_CERT_PFX: ${UNIONPAY_CERT_PFX:-}
+      UNIONPAY_CERT_PWD: ${UNIONPAY_CERT_PWD:-000000}
+      UNIONPAY_CERT_ROOT: ${UNIONPAY_CERT_ROOT:-}
+      UNIONPAY_NOTIFY_URL: ${UNIONPAY_NOTIFY_URL:-}
+      UNIONPAY_RETURN_URL: ${UNIONPAY_RETURN_URL:-http://192.168.100.129:8081/order-list}
       # 容器里的 localhost 是容器自己，数据库必须用 compose 服务名
       SPRING_DATASOURCE_URL: jdbc:mysql://petmall-mysql:3306/pet_mall?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
       # 支付宝沙箱：容器里没有 application-local.yml，全部由 .env 注入
@@ -92,6 +98,8 @@ services:
       DB_PASSWORD: ${MYSQL_ROOT_PASSWORD:-123456}
     volumes:
       - /srv/petmall/upload:/srv/petmall/upload
+      # 银联证书只读挂进来（证书不入库，宿主机 /opt/pet-mall/certs/unionpay）
+      - /opt/pet-mall/certs/unionpay:/opt/pet-mall/certs/unionpay:ro
       # cpolar 日志只读挂进来，供 CpolarNotifyUpdater 自动跟踪域名变化
       - /var/log/cpolar:/var/log/cpolar:ro
     ports:

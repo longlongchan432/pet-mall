@@ -9,8 +9,10 @@ import com.petmall.mapper.PaymentAnomalyMapper;
 import com.petmall.mapper.PaymentMapper;
 import com.petmall.pay.AlipayGateway;
 import com.petmall.pay.AlipayPayResult;
+import com.petmall.pay.UnionpayGateway;
 import com.petmall.service.OrderService;
 import com.petmall.service.RechargeService;
+import com.petmall.service.UnionpayService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -45,6 +47,10 @@ public class PayController {
     private PaymentAnomalyMapper anomalyMapper;
     @Autowired
     private RechargeService rechargeService;
+    @Autowired
+    private UnionpayService unionpayService;
+    @Autowired
+    private UnionpayGateway unionpayGateway;
 
     /** 待人工核对的支付异常流水（管理员） */
     @GetMapping("/anomalies")
@@ -140,6 +146,54 @@ public class PayController {
             return "success";
         } catch (Exception e) {
             log.error("处理支付宝回调异常 outTradeNo={}", orderNo, e);
+            return "failure";
+        }
+    }
+
+    /** 发起银联支付，返回自动提交表单（浏览器打开跳银联收银台）。 */
+    @PostMapping("/unionpay/{orderId}")
+    public Result<String> createUnionpay(@PathVariable Long orderId, HttpServletRequest request) {
+        Long userId = (Long) request.getAttribute("userId");
+        try {
+            return Result.success(unionpayService.buildPayForm(orderId, userId));
+        } catch (IllegalArgumentException e) {
+            return Result.error(400, e.getMessage());
+        } catch (Exception e) {
+            log.error("发起银联支付失败 orderId={}", orderId, e);
+            return Result.error("发起银联支付失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 银联后台通知。与支付宝一样必须 5 秒内返回 success/failure，
+     * 验签通过后走与支付宝同构的入账逻辑（幂等、金额校验、异常流水）。
+     */
+    @PostMapping("/unionpay/notify")
+    public String unionpayNotify(HttpServletRequest request) {
+        Map<String, String> params = new HashMap<>();
+        request.getParameterMap().forEach((k, v) -> params.put(k, v != null && v.length > 0 ? v[0] : ""));
+        String orderNo = params.get("orderId");       // 银联字段名是 orderId，不是 out_trade_no
+        String queryId = params.get("queryId");       // 银联流水号
+        try {
+            if (!unionpayGateway.verifyNotify(params)) {
+                log.warn("银联回调验签失败 orderNo={}", orderNo);
+                return "failure";
+            }
+            String respCode = params.get("respCode");
+            if (!"00".equals(respCode)) {
+                // 非成功状态（如待支付/失败）不处理，回 success 表示收到
+                return "success";
+            }
+            BigDecimal amount = new BigDecimal(params.get("txnAmt"))
+                    .divide(new BigDecimal("100"));   // 银联单位是分
+            UnionpayService.UnionpayPayResult result =
+                    unionpayService.confirmPayment(orderNo, queryId, amount);
+            if (result == UnionpayService.UnionpayPayResult.ANOMALY) {
+                log.warn("银联回调按异常处理 orderNo={} queryId={}", orderNo, queryId);
+            }
+            return "success";
+        } catch (Exception e) {
+            log.error("处理银联回调异常 orderNo={}", orderNo, e);
             return "failure";
         }
     }

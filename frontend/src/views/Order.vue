@@ -36,6 +36,7 @@
               <el-radio-group v-model="paymentMethod" style="display: block;">
                 <div class="pay-option"><el-radio :label="4" :disabled="!userBalance || (userBalance || 0) < totalAmount">余额支付 (¥{{ (userBalance || 0).toFixed(2) }})</el-radio></div>
                 <div class="pay-option"><el-radio :label="1">支付宝（沙箱）</el-radio></div>
+                <div class="pay-option"><el-radio :label="5">银联（测试环境）</el-radio></div>
               </el-radio-group>
               <p v-if="paymentMethod === 4 && (userBalance || 0) < totalAmount" class="balance-tip">余额不足，请先<a href="/user" @click.prevent="$router.push('/user')">充值</a></p>
             </el-form-item>
@@ -189,6 +190,9 @@ export default {
           } else if (this.paymentMethod === 1) {
             // 支付宝沙箱：新窗口打开收银台
             await this.openAlipay(res.data.id)
+          } else if (this.paymentMethod === 5) {
+            // 银联测试环境：新窗口打开银联收银台
+            await this.openUnionpay(res.data.id)
           } else {
             // 其他支付方式，直接支付
             await this.doPay()
@@ -218,6 +222,26 @@ export default {
         }
       } catch (e) {
         this.$message.error(e.message || '发起支付宝支付失败')
+      }
+    },
+    // 银联测试环境：后端返回自动提交表单，新窗口打开银联收银台
+    async openUnionpay(orderId) {
+      try {
+        const res = await api.post(`/pay/unionpay/${orderId}`)
+        if (res.code === 200 && res.data) {
+          const w = window.open('', '_blank')
+          if (!w) {
+            this.$message.error('浏览器拦截了弹窗，请允许后重试')
+            return
+          }
+          w.document.open()
+          w.document.write(res.data)
+          w.document.close()
+          this.$message.info('已打开银联测试收银台，付款后回订单页刷新')
+          this.$router.push('/order-list')
+        }
+      } catch (e) {
+        this.$message.error(e.message || '发起银联支付失败')
       }
     },
     async doPay() {
