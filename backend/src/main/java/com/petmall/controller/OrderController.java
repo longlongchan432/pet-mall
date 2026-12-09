@@ -126,20 +126,18 @@ public class OrderController {
 
     // 商家接口
     @GetMapping("/merchant/list")
-    public Result<List<Order>> getMerchantOrders(@RequestParam(required = false) Integer status,
-                                                 HttpServletRequest request) {
+    public Result<Map<String, Object>> getMerchantOrders(@RequestParam(required = false) Integer status,
+                                                         @RequestParam(defaultValue = "1") Integer page,
+                                                         @RequestParam(defaultValue = "10") Integer size,
+                                                         HttpServletRequest request) {
         Integer role = (Integer) request.getAttribute("role");
         if (role != 1) {
             return Result.error(403, "无权限访问");
         }
         Long merchantId = (Long) request.getAttribute("userId");
-        List<Order> orders = orderService.getMerchantOrders(merchantId);
-        if (status != null) {
-            orders = orders.stream()
-                    .filter(o -> o.getStatus().equals(status))
-                    .collect(java.util.stream.Collectors.toList());
-        }
-        return Result.success(orders);
+        int p = page == null || page < 1 ? 1 : page;
+        int s = size == null || size < 1 ? 10 : Math.min(size, 50);
+        return Result.success(orderService.getOrderPage(status, merchantId, p, s));
     }
 
     @PostMapping("/merchant/ship")
@@ -249,14 +247,17 @@ public class OrderController {
 
     // 管理员接口
     @GetMapping("/admin/list")
-    public Result<List<Order>> getAllOrders(@RequestParam(required = false) Integer status,
-                                            HttpServletRequest request) {
+    public Result<Map<String, Object>> getAllOrders(@RequestParam(required = false) Integer status,
+                                                    @RequestParam(defaultValue = "1") Integer page,
+                                                    @RequestParam(defaultValue = "10") Integer size,
+                                                    HttpServletRequest request) {
         Integer role = (Integer) request.getAttribute("role");
         if (role != 2) {
             return Result.error(403, "无权限访问");
         }
-        List<Order> orders = orderService.getAllOrders(status);
-        return Result.success(orders);
+        int p = page == null || page < 1 ? 1 : page;
+        int s = size == null || size < 1 ? 10 : Math.min(size, 50);
+        return Result.success(orderService.getOrderPage(status, null, p, s));
     }
 }
 

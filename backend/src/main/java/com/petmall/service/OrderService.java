@@ -12,6 +12,9 @@ public interface OrderService {
     List<Order> getUserOrders(Long userId);
     List<Order> getMerchantOrders(Long merchantId);
     List<Order> getAllOrders(Integer status);
+
+    /** 分页订单：merchantId=null 管理端全平台，否则商家端（SQL分页 + Redis缓存）。 */
+    java.util.Map<String, Object> getOrderPage(Integer status, Long merchantId, int pageNum, int pageSize);
     boolean payOrder(Long orderId, Integer paymentMethod, String password, Long couponUserId);
     boolean shipOrder(Long orderId, String logisticsNo, String logisticsCompany);
     boolean receiveOrder(Long orderId);

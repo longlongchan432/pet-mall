@@ -1,6 +1,8 @@
 package com.petmall.service.impl;
 
 import com.alipay.api.response.AlipayTradeQueryResponse;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.petmall.common.CacheListHelper;
 import com.petmall.config.AlipayProperties;
 import com.petmall.entity.*;
 import com.petmall.mapper.*;
@@ -18,11 +20,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
 public class OrderServiceImpl implements OrderService {
+    @Autowired private CacheListHelper cacheListHelper;
     private static final Logger log = LoggerFactory.getLogger(OrderServiceImpl.class);
 
     @Autowired
@@ -131,6 +136,23 @@ public class OrderServiceImpl implements OrderService {
             }
         }
         return orders;
+    }
+
+    @Override
+    public Map<String, Object> getOrderPage(Integer status, Long merchantId, int pageNum, int pageSize) {
+        Map<String, Object> filters = new HashMap<>();
+        filters.put("status", status); filters.put("merchantId", merchantId);
+        filters.put("page", pageNum); filters.put("size", pageSize);
+        return cacheListHelper.get("order", filters,
+                new TypeReference<Map<String, Object>>() {},
+                () -> {
+                    List<Order> orders = orderMapper.selectPage(status, merchantId,
+                            (pageNum - 1) * pageSize, pageSize);
+                    int total = orderMapper.countPage(status, merchantId);
+                    Map<String, Object> data = new HashMap<>();
+                    data.put("list", orders); data.put("total", total);
+                    return data;
+                });
     }
 
     @Override
@@ -326,7 +348,9 @@ public class OrderServiceImpl implements OrderService {
         order.setStatus(2); // 待收货
         order.setShipTime(new Date());
         order.setUpdateTime(new Date());
-        return orderMapper.updateLogistics(orderId, logisticsNo, logisticsCompany) > 0;
+        boolean ok = orderMapper.updateLogistics(orderId, logisticsNo, logisticsCompany) > 0;
+        if (ok) cacheListHelper.invalidate("order");
+        return ok;
     }
 
     @Override

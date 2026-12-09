@@ -1,5 +1,7 @@
 package com.petmall.service.impl;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.petmall.common.CacheListHelper;
 import com.petmall.common.PageResult;
 import com.petmall.dto.ProductQuery;
 import com.petmall.entity.Product;
@@ -9,10 +11,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class ProductServiceImpl implements ProductService {
+    @Autowired private CacheListHelper cacheListHelper;
     @Autowired
     private ProductMapper productMapper;
 
@@ -40,6 +45,20 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    public PageResult<Product> getCachedPage(ProductQuery query) {
+        Map<String, Object> filters = new HashMap<>();
+        filters.put("name", query.getName());
+        filters.put("categoryId", query.getCategoryId());
+        filters.put("merchantId", query.getMerchantId());
+        filters.put("status", query.getStatus());
+        filters.put("offset", query.getOffset());
+        filters.put("size", query.getSize());
+        return cacheListHelper.get("product", filters,
+                new TypeReference<PageResult<Product>>() {},
+                () -> getProductPage(query));
+    }
+
+    @Override
     public PageResult<Product> searchProductPage(ProductQuery query) {
         long total = productMapper.countByKeyword(query);
         return PageResult.of(total, productMapper.selectByKeyword(query));
@@ -55,23 +74,31 @@ public class ProductServiceImpl implements ProductService {
         product.setStatus(1); // 默认上架
         product.setSales(0);
         product.setCreateTime(new Date());
-        return productMapper.insert(product) > 0;
+        boolean ok = productMapper.insert(product) > 0;
+        if (ok) cacheListHelper.invalidate("product");
+        return ok;
     }
 
     @Override
     public boolean updateProduct(Product product) {
         product.setUpdateTime(new Date());
-        return productMapper.update(product) > 0;
+        boolean ok = productMapper.update(product) > 0;
+        if (ok) cacheListHelper.invalidate("product");
+        return ok;
     }
 
     @Override
     public boolean updateProductStatus(Long id, Integer status) {
-        return productMapper.updateStatus(id, status) > 0;
+        boolean ok = productMapper.updateStatus(id, status) > 0;
+        if (ok) cacheListHelper.invalidate("product");
+        return ok;
     }
 
     @Override
     public boolean deleteProduct(Long id) {
-        return productMapper.delete(id) > 0;
+        boolean ok = productMapper.delete(id) > 0;
+        if (ok) cacheListHelper.invalidate("product");
+        return ok;
     }
 }
 

@@ -10,6 +10,9 @@ public interface ProductService {
     List<Product> searchProducts(String keyword);
     /** 公开列表：支持分页、排序与价格区间 */
     PageResult<Product> getProductPage(ProductQuery query);
+
+    /** 管理端/商家端分页（带缓存）。merchantId=null 为管理端。 */
+    PageResult<Product> getCachedPage(ProductQuery query);
     /** 公开搜索：支持分页、排序与价格区间 */
     PageResult<Product> searchProductPage(ProductQuery query);
     Product getProductById(Long id);

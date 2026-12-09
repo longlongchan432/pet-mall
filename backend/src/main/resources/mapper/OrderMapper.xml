@@ -81,6 +81,28 @@
         ORDER BY o.create_time DESC
     </select>
 
+    <!-- 分页版：商家的 merchantId / 管理端的 status 二选一过滤 -->
+    <select id="selectPage" resultMap="BaseResultMap">
+        SELECT o.*, u.username as user_name, m.username as merchant_name
+        FROM `order` o
+        LEFT JOIN user u ON o.user_id = u.id
+        LEFT JOIN user m ON o.merchant_id = m.id
+        <where>
+            <if test="status != null">AND o.status = #{status}</if>
+            <if test="merchantId != null">AND o.merchant_id = #{merchantId}</if>
+        </where>
+        ORDER BY o.create_time DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="countPage" resultType="int">
+        SELECT COUNT(*) FROM `order` o
+        <where>
+            <if test="status != null">AND o.status = #{status}</if>
+            <if test="merchantId != null">AND o.merchant_id = #{merchantId}</if>
+        </where>
+    </select>
+
     <insert id="insert" parameterType="com.petmall.entity.Order" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO `order` (order_no, user_id, merchant_id, activity_id, total_amount, status, address, receiver_name, receiver_phone, create_time)
         VALUES (#{orderNo}, #{userId}, #{merchantId}, #{activityId}, #{totalAmount}, #{status}, #{address}, #{receiverName}, #{receiverPhone}, #{createTime})

@@ -17,6 +17,10 @@ public interface OrderMapper {
     int countByActivity(@Param("activityId") Long activityId);
     List<Order> selectByMerchantId(Long merchantId);
     List<Order> selectAll(@Param("status") Integer status);
+    /** 分页版：订单列表 SQL LIMIT（管理端按 status / 商家端按 merchantId）。 */
+    List<Order> selectPage(@Param("status") Integer status, @Param("merchantId") Long merchantId,
+                           @Param("offset") Integer offset, @Param("pageSize") Integer pageSize);
+    int countPage(@Param("status") Integer status, @Param("merchantId") Long merchantId);
     int insert(Order order);
     int update(Order order);
     int updateStatus(@Param("id") Long id, @Param("status") Integer status);

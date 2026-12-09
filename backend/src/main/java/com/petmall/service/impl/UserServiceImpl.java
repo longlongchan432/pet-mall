@@ -1,5 +1,7 @@
 package com.petmall.service.impl;
 
+import com.petmall.common.CacheListHelper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.petmall.entity.RechargeRecord;
 import com.petmall.entity.User;
 import com.petmall.mapper.RechargeRecordMapper;
@@ -12,11 +14,14 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.DigestUtils;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
 public class UserServiceImpl implements UserService {
+    @Autowired private CacheListHelper cacheListHelper;
     @Autowired
     private UserMapper userMapper;
     @Autowired
@@ -112,9 +117,27 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
+    public Map<String, Object> getUserPage(Integer role, Integer status, int pageNum, int pageSize) {
+        Map<String, Object> filters = new HashMap<>();
+        filters.put("role", role); filters.put("status", status);
+        filters.put("page", pageNum); filters.put("size", pageSize);
+        return cacheListHelper.get("user", filters,
+                new TypeReference<Map<String, Object>>() {},
+                () -> {
+                    List<User> users = userMapper.selectPage(role, status,
+                            (pageNum - 1) * pageSize, pageSize);
+                    int total = userMapper.countPage(role, status);
+                    Map<String, Object> data = new HashMap<>();
+                    data.put("list", users); data.put("total", total);
+                    return data;
+                });
+    }
+
+    @Override
     public boolean updateUserStatus(Long id, Integer status) {
         if (userMapper.updateStatus(id, status) > 0) {
             if (status != null && status == 0) authService.bumpVersion(id); // 封禁：旧 token 立即失效
+            cacheListHelper.invalidate("user");   // 用户列表缓存失效
             return true;
         }
         return false;

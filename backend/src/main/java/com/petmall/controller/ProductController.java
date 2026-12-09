@@ -70,17 +70,22 @@ public class ProductController {
 
     // 商家接口
     @GetMapping("/merchant/list")
-    public Result<List<Product>> getMerchantProducts(@RequestParam(required = false) String name,
-                                                     @RequestParam(required = false) Long categoryId,
-                                                     @RequestParam(required = false) Integer status,
-                                                     HttpServletRequest request) {
+    public Result<PageResult<Product>> getMerchantProducts(@RequestParam(required = false) String name,
+                                                           @RequestParam(required = false) Long categoryId,
+                                                           @RequestParam(required = false) Integer status,
+                                                           @RequestParam(defaultValue = "1") Integer page,
+                                                           @RequestParam(defaultValue = "10") Integer size,
+                                                           HttpServletRequest request) {
         Integer role = (Integer) request.getAttribute("role");
         if (role != 1) {
             return Result.error(403, "无权限访问");
         }
         Long merchantId = (Long) request.getAttribute("userId");
-        List<Product> products = productService.getProductList(name, categoryId, merchantId, status);
-        return Result.success(products);
+        ProductQuery query = new ProductQuery();
+        query.setName(name); query.setCategoryId(categoryId);
+        query.setStatus(status); query.setMerchantId(merchantId);
+        applyPage(query, page, size);
+        return Result.success(productService.getCachedPage(query));
     }
 
     @PostMapping("/merchant/add")
@@ -134,16 +139,20 @@ public class ProductController {
 
     // 管理员接口
     @GetMapping("/admin/list")
-    public Result<List<Product>> getAllProducts(@RequestParam(required = false) String name,
-                                                 @RequestParam(required = false) Long categoryId,
-                                                 @RequestParam(required = false) Integer status,
-                                                 HttpServletRequest request) {
+    public Result<PageResult<Product>> getAllProducts(@RequestParam(required = false) String name,
+                                                      @RequestParam(required = false) Long categoryId,
+                                                      @RequestParam(required = false) Integer status,
+                                                      @RequestParam(defaultValue = "1") Integer page,
+                                                      @RequestParam(defaultValue = "10") Integer size,
+                                                      HttpServletRequest request) {
         Integer role = (Integer) request.getAttribute("role");
         if (role != 2) {
             return Result.error(403, "无权限访问");
         }
-        List<Product> products = productService.getProductList(name, categoryId, null, status);
-        return Result.success(products);
+        ProductQuery query = new ProductQuery();
+        query.setName(name); query.setCategoryId(categoryId); query.setStatus(status);
+        applyPage(query, page, size);
+        return Result.success(productService.getCachedPage(query));
     }
 
     @PutMapping("/admin/status")

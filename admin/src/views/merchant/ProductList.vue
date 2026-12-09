@@ -43,6 +43,20 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <div class="pagination-wrapper">
+        <el-pagination
+          background
+          @size-change="handleSizeChange"
+          @current-change="handleCurrentChange"
+          :current-page="pageNum"
+          :page-sizes="[10, 20, 50]"
+          :page-size="pageSize"
+          layout="total, sizes, prev, pager, next, jumper"
+          :total="totalCount"
+        />
+      </div>
+
     </div>
   </div>
 </template>
@@ -54,6 +68,9 @@ export default {
   name: 'ProductList',
   data() {
     return {
+      pageNum: 1,
+      pageSize: 10,
+      totalCount: 0,
       products: []
     }
   },
@@ -61,6 +78,8 @@ export default {
     this.loadProducts()
   },
   methods: {
+    handleSizeChange(size) { this.pageSize = size; this.pageNum = 1; this.loadProducts() },
+    handleCurrentChange(page) { this.pageNum = page; this.loadProducts() },
     getImageUrl(imagePath) {
       if (!imagePath) {
         return '/images/default.jpg'
@@ -75,9 +94,10 @@ export default {
     },
     async loadProducts() {
       try {
-        const res = await api.get('/product/merchant/list')
+        const res = await api.get('/product/merchant/list', { params: { page: this.pageNum, size: this.pageSize } })
         if (res.code === 200) {
-          this.products = res.data
+          this.products = res.data.list || []
+          this.totalCount = res.data.total || 0
         }
       } catch (e) {
         this.$message.error('加载商品失败')

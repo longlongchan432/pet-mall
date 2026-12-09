@@ -14,6 +14,20 @@
         </el-table-column>
         <el-table-column prop="createTime" label="创建时间"></el-table-column>
       </el-table>
+
+      <div class="pagination-wrapper">
+        <el-pagination
+          background
+          @size-change="handleSizeChange"
+          @current-change="handleCurrentChange"
+          :current-page="pageNum"
+          :page-sizes="[10, 20, 50]"
+          :page-size="pageSize"
+          layout="total, sizes, prev, pager, next, jumper"
+          :total="totalCount"
+        />
+      </div>
+
     </div>
   </div>
 </template>
@@ -25,6 +39,9 @@ export default {
   name: 'OrderList',
   data() {
     return {
+      pageNum: 1,
+      pageSize: 10,
+      totalCount: 0,
       orders: []
     }
   },
@@ -32,11 +49,14 @@ export default {
     this.loadOrders()
   },
   methods: {
+    handleSizeChange(size) { this.pageSize = size; this.pageNum = 1; this.loadOrders() },
+    handleCurrentChange(page) { this.pageNum = page; this.loadOrders() },
     async loadOrders() {
       try {
-        const res = await api.get('/order/admin/list')
+        const res = await api.get('/order/admin/list', { params: { page: this.pageNum, size: this.pageSize } })
         if (res.code === 200) {
-          this.orders = res.data
+          this.orders = res.data.list || []
+          this.totalCount = res.data.total || 0
         }
       } catch (e) {
         this.$message.error('加载订单失败')

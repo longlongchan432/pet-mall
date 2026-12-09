@@ -45,6 +45,25 @@
         ORDER BY create_time DESC
     </select>
 
+    <!-- 分页版：SQL LIMIT + COUNT，配合 CacheListHelper 使用 -->
+    <select id="selectPage" resultMap="BaseResultMap">
+        SELECT * FROM user
+        <where>
+            <if test="role != null">AND role = #{role}</if>
+            <if test="status != null">AND status = #{status}</if>
+        </where>
+        ORDER BY create_time DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="countPage" resultType="int">
+        SELECT COUNT(*) FROM user
+        <where>
+            <if test="role != null">AND role = #{role}</if>
+            <if test="status != null">AND status = #{status}</if>
+        </where>
+    </select>
+
     <insert id="insert" parameterType="com.petmall.entity.User" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO user (username, password, email, phone, real_name, address, balance, role, status, create_time)
         VALUES (#{username}, #{password}, #{email}, #{phone}, #{realName}, #{address}, IFNULL(#{balance}, 0), #{role}, #{status}, #{createTime})

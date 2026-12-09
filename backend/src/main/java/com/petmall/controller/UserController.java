@@ -205,15 +205,18 @@ public class UserController {
 
     // 管理员接口
     @GetMapping("/list")
-    public Result<List<User>> getUserList(@RequestParam(required = false) Integer role,
-                                          @RequestParam(required = false) Integer status,
-                                          HttpServletRequest request) {
+    public Result<Map<String, Object>> getUserList(@RequestParam(required = false) Integer role,
+                                                   @RequestParam(required = false) Integer status,
+                                                   @RequestParam(defaultValue = "1") Integer page,
+                                                   @RequestParam(defaultValue = "10") Integer size,
+                                                   HttpServletRequest request) {
         Integer userRole = (Integer) request.getAttribute("role");
         if (userRole != 2) {
             return Result.error(403, "无权限访问");
         }
-        List<User> users = userService.getUserList(role, status);
-        return Result.success(users);
+        int p = page == null || page < 1 ? 1 : page;
+        int s = size == null || size < 1 ? 10 : Math.min(size, 50);
+        return Result.success(userService.getUserPage(role, status, p, s));
     }
 
     @PutMapping("/status")

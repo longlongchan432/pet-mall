@@ -25,6 +25,20 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <div class="pagination-wrapper">
+        <el-pagination
+          background
+          @size-change="handleSizeChange"
+          @current-change="handleCurrentChange"
+          :current-page="pageNum"
+          :page-sizes="[10, 20, 50]"
+          :page-size="pageSize"
+          layout="total, sizes, prev, pager, next, jumper"
+          :total="totalCount"
+        />
+      </div>
+
       
       <!-- 新增商家对话框 -->
       <el-dialog title="新增商家" :visible.sync="addDialogVisible" width="500px">
@@ -58,6 +72,9 @@ export default {
   name: 'MerchantList',
   data() {
     return {
+      pageNum: 1,
+      pageSize: 10,
+      totalCount: 0,
       merchants: [],
       addDialogVisible: false,
       addLoading: false,
@@ -79,11 +96,14 @@ export default {
     this.loadMerchants()
   },
   methods: {
+    handleSizeChange(size) { this.pageSize = size; this.pageNum = 1; this.loadMerchants() },
+    handleCurrentChange(page) { this.pageNum = page; this.loadMerchants() },
     async loadMerchants() {
       try {
-        const res = await api.get('/user/list', { params: { role: 1 } })
+        const res = await api.get('/user/list', { params: { page: this.pageNum, size: this.pageSize }, params: { role: 1 } })
         if (res.code === 200) {
-          this.merchants = res.data
+          this.merchants = res.data.list || []
+          this.totalCount = res.data.total || 0
         }
       } catch (e) {
         this.$message.error('加载商家失败')

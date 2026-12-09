@@ -12,6 +12,9 @@ public interface UserService {
     boolean updatePassword(Long id, String oldPassword, String newPassword);
     boolean resetPassword(String email, String newPassword);
     List<User> getUserList(Integer role, Integer status);
+
+    /** 分页查询用户/商家列表，返回 {list,total}（SQL分页 + Redis缓存）。 */
+    java.util.Map<String, Object> getUserPage(Integer role, Integer status, int pageNum, int pageSize);
     boolean updateUserStatus(Long id, Integer status);
     boolean resetUserPassword(Long id, String newPassword);
     boolean recharge(Long userId, java.math.BigDecimal amount, Integer paymentMethod);

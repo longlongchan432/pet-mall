@@ -47,6 +47,20 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <div class="pagination-wrapper">
+        <el-pagination
+          background
+          @size-change="handleSizeChange"
+          @current-change="handleCurrentChange"
+          :current-page="pageNum"
+          :page-sizes="[10, 20, 50]"
+          :page-size="pageSize"
+          layout="total, sizes, prev, pager, next, jumper"
+          :total="totalCount"
+        />
+      </div>
+
       <el-dialog title="发货" :visible.sync="shipDialogVisible">
         <el-form :model="shipForm" label-width="100px">
           <el-form-item label="物流公司">
@@ -80,6 +94,9 @@ export default {
   name: 'OrderList',
   data() {
     return {
+      pageNum: 1,
+      pageSize: 10,
+      totalCount: 0,
       orders: [],
       activeTab: 'all',
       shipDialogVisible: false,
@@ -119,14 +136,14 @@ export default {
     this.loadCompanies()
   },
   methods: {
+    handleSizeChange(size) { this.pageSize = size; this.pageNum = 1; this.loadOrders() },
+    handleCurrentChange(page) { this.pageNum = page; this.loadOrders() },
     async loadOrders() {
       try {
-        const res = await api.get('/order/merchant/list')
+        const res = await api.get('/order/merchant/list', { params: { page: this.pageNum, size: this.pageSize, status: this.activeTab !== 'all' ? parseInt(this.activeTab) : undefined } })
         if (res.code === 200) {
-          this.orders = res.data
-          if (this.activeTab !== 'all') {
-            this.orders = this.orders.filter(o => o.status === parseInt(this.activeTab))
-          }
+          this.orders = res.data.list || []
+          this.totalCount = res.data.total || 0
         }
       } catch (e) {
         this.$message.error('加载订单失败')
@@ -134,6 +151,7 @@ export default {
     },
     handleTabClick(tab) {
       this.activeTab = tab.name
+      this.pageNum = 1   // 切 tab 后从第一页开始
       this.loadOrders()
     },
     getStatusText(status) {

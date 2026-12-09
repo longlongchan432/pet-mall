@@ -27,6 +27,20 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <div class="pagination-wrapper">
+        <el-pagination
+          background
+          @size-change="handleSizeChange"
+          @current-change="handleCurrentChange"
+          :current-page="pageNum"
+          :page-sizes="[10, 20, 50]"
+          :page-size="pageSize"
+          layout="total, sizes, prev, pager, next, jumper"
+          :total="totalCount"
+        />
+      </div>
+
     </div>
   </div>
 </template>
@@ -38,6 +52,9 @@ export default {
   name: 'UserList',
   data() {
     return {
+      pageNum: 1,
+      pageSize: 10,
+      totalCount: 0,
       users: []
     }
   },
@@ -45,11 +62,14 @@ export default {
     this.loadUsers()
   },
   methods: {
+    handleSizeChange(size) { this.pageSize = size; this.pageNum = 1; this.loadUsers() },
+    handleCurrentChange(page) { this.pageNum = page; this.loadUsers() },
     async loadUsers() {
       try {
-        const res = await api.get('/user/list')
+        const res = await api.get('/user/list', { params: { page: this.pageNum, size: this.pageSize } })
         if (res.code === 200) {
-          this.users = res.data
+          this.users = res.data.list || []
+          this.totalCount = res.data.total || 0
         }
       } catch (e) {
         this.$message.error('加载用户失败')
