@@ -737,6 +737,29 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "inspect_product_image",
+            "description": (
+                "查看商品图片的实际内容：当用户明确询问商品图片本身时使用"
+                "（如「这个商品图正经吗」「图片上写了什么」「图里是什么」「这图看着怎么样」"
+                "「图片和描述一致吗」）。普通商品咨询、价格/评价/推荐问题不要调用。"
+                "传入商品ID，系统会读取商品图片并客观描述画面内容。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "product_ids": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "要查看图片的商品ID列表（最多6个）",
+                    },
+                },
+                "required": ["product_ids"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "compare_product_images",
             "description": (
                 "以图找同款：当用户上传了图片并想找图中同款/相似商品时使用"

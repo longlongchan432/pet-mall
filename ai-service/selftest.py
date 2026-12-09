@@ -213,6 +213,22 @@ def test_fact_store_dual_write_and_rehydrate():
         memory._reset_for_test(clear_keys=False)
 
 
+def test_visual_inspect_tool():
+    """商品图按需查看：验证工具声明的意图限定 + prompt 边界。"""
+    names = {t["function"]["name"] for t in mall_tools.TOOL_SCHEMAS}
+    assert "inspect_product_image" in names, "缺少商品图查看工具"
+    schema = next(t["function"] for t in mall_tools.TOOL_SCHEMAS
+                  if t["function"]["name"] == "inspect_product_image")
+    assert "product_ids" in schema["parameters"]["required"], "应要求商品ID"
+    assert "询问商品图片本身" in schema["description"], "工具描述缺少意图限定"
+    assert "不要调用" in schema["description"], "工具描述缺少负向意图说明"
+    src = open("agent.py", encoding="utf-8").read()
+    assert "用户询问**商品图片本身的内容**" in src, "prompt 缺少看图意图规则"
+    assert "_inspect_product_images" in src, "agent 未接入看图工具"
+    assert "不对「正经/不正经」做主观价值判断" in src, "缺少客观描述约束"
+    print("PASS: 商品图查看工具声明+意图限定+客观描述边界完整")
+
+
 def test_visual_compare_tool():
     """以图找同款：验证 compare_product_images 工具声明 + ID 校验（用 mock 子调用）。"""
     names = {t["function"]["name"] for t in mall_tools.TOOL_SCHEMAS}
@@ -233,7 +249,7 @@ def test_visual_compare_tool():
 
 def test_tool_schemas_valid():
     # recommend_products / save_memory / forget_memory 由 agent 编排层本地执行（不走 HTTP）
-    LOCAL_TOOLS = {"recommend_products", "save_memory", "forget_memory", "create_order_draft", "rag_search", "compare_product_images"}
+    LOCAL_TOOLS = {"recommend_products", "save_memory", "forget_memory", "create_order_draft", "rag_search", "compare_product_images", "inspect_product_image"}
     names = {t["function"]["name"] for t in mall_tools.TOOL_SCHEMAS}
     impls = set(mall_tools.build_tool_map("fake-token").keys())
     # 声明 = 实现集合 ∪ 本地工具
@@ -564,6 +580,7 @@ if __name__ == "__main__":
     fact_store._disabled = True
     test_tool_schemas_valid()
     test_visual_compare_tool()
+    test_visual_inspect_tool()
     test_compact_product()
     test_tool_calling_loop()
     test_coupon_desc()
