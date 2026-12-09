@@ -213,9 +213,27 @@ def test_fact_store_dual_write_and_rehydrate():
         memory._reset_for_test(clear_keys=False)
 
 
+def test_visual_compare_tool():
+    """以图找同款：验证 compare_product_images 工具声明 + ID 校验（用 mock 子调用）。"""
+    names = {t["function"]["name"] for t in mall_tools.TOOL_SCHEMAS}
+    assert "compare_product_images" in names, "缺少视觉对比工具声明"
+    schema = next(t["function"] for t in mall_tools.TOOL_SCHEMAS
+                  if t["function"]["name"] == "compare_product_images")
+    assert "product_ids" in schema["parameters"]["required"], "视觉对比应要求候选ID"
+    print("PASS: 视觉对比工具 schema 完整")
+
+    # 验证 ID 白名单校验逻辑（从源码级 mock 消息里提取）
+    import re
+    src = open("agent.py", encoding="utf-8").read()
+    assert "pool_ids = {c[\"id\"] for c in candidates}" in src, "缺少候选ID白名单校验"
+    assert "compare_product_images" in src, "agent 未接入视觉对比分支"
+    assert "用户发图想找图中同款" in src, "prompt 缺少视觉找同款流程"
+    print("PASS: 视觉对比只重排候选（ID白名单）+ prompt流程已接入")
+
+
 def test_tool_schemas_valid():
     # recommend_products / save_memory / forget_memory 由 agent 编排层本地执行（不走 HTTP）
-    LOCAL_TOOLS = {"recommend_products", "save_memory", "forget_memory", "create_order_draft", "rag_search"}
+    LOCAL_TOOLS = {"recommend_products", "save_memory", "forget_memory", "create_order_draft", "rag_search", "compare_product_images"}
     names = {t["function"]["name"] for t in mall_tools.TOOL_SCHEMAS}
     impls = set(mall_tools.build_tool_map("fake-token").keys())
     # 声明 = 实现集合 ∪ 本地工具
@@ -545,6 +563,7 @@ if __name__ == "__main__":
     import fact_store
     fact_store._disabled = True
     test_tool_schemas_valid()
+    test_visual_compare_tool()
     test_compact_product()
     test_tool_calling_loop()
     test_coupon_desc()

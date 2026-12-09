@@ -734,6 +734,30 @@ TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "compare_product_images",
+            "description": (
+                "以图找同款：当用户上传了图片并想找图中同款/相似商品时使用"
+                "（如拍了一张别人家狗穿的衣服）。传入文字粗筛出的候选商品ID，"
+                "系统会把用户图和候选商品图逐张对比外观，返回最相似的商品ID和理由。"
+                "必须先经 search_products / rag_search 粗筛出候选ID再调用；"
+                "返回后仍必须走 recommend_products 定稿。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "product_ids": {
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "文字粗筛出的候选商品ID列表（最多8个）",
+                    },
+                },
+                "required": ["product_ids"],
+            },
+        },
+    },
 ]
 
 # 名称 → 实现。需要登录的工具通过 token 闭包注入。
