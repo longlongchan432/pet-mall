@@ -42,7 +42,7 @@
       </div>
 
       <div class="ai-messages" ref="messages">
-        <div v-for="(m, i) in messages" :key="i" :class="['ai-msg', 'ai-msg-' + m.role]">
+        <div v-for="(m, i) in messages" :key="i" :class="['ai-msg', 'ai-msg-' + m.role, { 'has-image': !!m.image }]">
           <!-- 思考过程：仅模型返回 reasoning_content 时出现，流式期间展开、出答案后自动收起 -->
           <div v-if="m.thinking" class="ai-think">
             <div class="ai-think-head" @click="toggleThink(i)">
@@ -723,6 +723,8 @@ export default {
 }
 .ai-msg { margin-bottom: 12px; display: flex; }
 .ai-msg-user { justify-content: flex-end; }
+/* 带图的用户消息：图片在上、文字在下，整体右对齐（默认 flex 行会把两者并排） */
+.ai-msg-user.has-image { flex-direction: column; align-items: flex-end; }
 .ai-msg-assistant { flex-direction: column; align-items: flex-start; }
 .ai-bubble {
   max-width: 80%;
@@ -1014,7 +1016,7 @@ export default {
   border-radius: 50%; background: #333; color: #fff; text-align: center;
   line-height: 20px; cursor: pointer; font-size: 15px;
 }
-.ai-sent-image { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+.ai-sent-image { display: flex; justify-content: flex-end; align-self: flex-end; margin-bottom: 6px; }
 .ai-sent-image img {
   max-width: 180px; max-height: 180px; border-radius: 10px;
   border: 1px solid rgba(0,0,0,.08);
