@@ -163,8 +163,15 @@ public class OrderController {
         if (err != null) return Result.error(400, err);
         final String finalCode = code;
         Order order = orderService.getOrderById(orderId);
-        if (order == null || !order.getMerchantId().equals(merchantId)) {
-            return Result.error("订单不存在或无权限");
+        if (order == null) {
+            return Result.error(400, "订单不存在");
+        }
+        if (!order.getMerchantId().equals(merchantId)) {
+            return Result.error(403, "该订单属于其它商家（订单商家ID=" + order.getMerchantId()
+                    + "，当前登录商家ID=" + merchantId + "），请用下单时的商家账号发货");
+        }
+        if (order.getStatus() == null || order.getStatus() != 1) {
+            return Result.error(400, "订单状态不是待发货，当前状态=" + order.getStatus());
         }
         if (orderService.shipOrder(orderId, logisticsNo, logisticsServiceImpl.companies().stream()
                 .filter(c -> c.get("code").equals(finalCode)).map(c -> c.get("name")).findFirst().orElse(companyCode))) {

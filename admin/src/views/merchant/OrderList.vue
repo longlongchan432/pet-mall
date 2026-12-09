@@ -167,7 +167,7 @@ export default {
           this.loadOrders()
         }
       } catch (e) {
-        this.$message.error('发货失败')
+        // api 拦截器已弹出后端的具体错误（如"订单属于其它商家"），这里不再重复弹通用提示
       }
     },
     async processRefund(order, agree) {
