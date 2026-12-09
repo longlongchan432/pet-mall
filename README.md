@@ -499,18 +499,14 @@ AI 服务采用三重防编造机制：
 ├── docker-compose.yml    # 七容器编排（四端 + MySQL + Redis + Milvus）
 ├── docker/redis/         # Redis 独立部署配置（历史参考）
 ├── jmx/                  # 秒杀压测脚本与三轮结果数据
-├── docs/
-│   ├── seckill-design-v1.md              # 秒杀架构设计 + 压测门禁 + 技术决策 QA
-│   ├── docker-deploy-ubuntu-v1.md        # 容器化部署与排障（25 条坑）
-│   ├── known-issues-v1.md                # 8 项已修复问题记录
-│   ├── TODO.md                           # 待办与完成状态
-│   └── perf/                             # P1/P2/P3/端到端验收报告
 ├── 一键启动脚本/         # Windows 本机开发四端 + 虚拟机容器启动说明
 │   └── 启动六个petmall前缀的容器.txt
 ├── sql/
 │   └── pet_mall.sql      # 建表 + 种子数据（含秒杀与支付异常表）
 └── README.md
 ```
+
+> 注：设计/排障文档（`docs/*.md`，如秒杀设计、部署 25 条坑、AI 视觉方案等）本地留存，**不入库**（`.gitignore` 排除）；正文引用处已逐条标注。
 
 ## AI 导购工具清单
 
