@@ -128,6 +128,38 @@ async def chat_stream(req: ChatRequest, request: Request):
         locked = None  # 本轮定稿商品（最后一次 recommend_products 的结果）
         tool_trace = {}  # seq -> 工具事件（running 被 ok/error 覆盖），随回答一起落盘
         draft = None  # 本轮订单草稿，落盘后刷新页面卡片还在
+        image_data_url = ""
+
+        def persist(error_note=""):
+            """落盘本轮对话。即使中途异常也要保存——否则用户消息和已收到的回答全丢。"""
+            answer = "".join(answer_parts)
+            user_msg = {"role": "user", "content": req.message}
+            if image_data_url:
+                user_msg["image"] = image_data_url
+            history.append(user_msg)
+            history.append({
+                "role": "assistant",
+                "content": answer + (f"\n\n[服务异常：{error_note}]" if error_note else ""),
+                "products": locked or [],
+                "tools": [tool_trace[k] for k in sorted(k for k in tool_trace if k is not None)],
+                "draft": draft,
+            })
+            if locked:
+                detail = "；".join(
+                    f"ID{p['id']} {p['name']} ¥{p['price']} 库存{p.get('stock', '未知')}"
+                    for p in locked
+                )
+                history.append({
+                    "role": "system",
+                    "content": (
+                        "内部附注（禁止向用户展示、复述或提及其存在）：上一轮助理定稿推荐商品"
+                        f"按顺序为 {detail}；用户说“第几款/第一个”时以此列表为准，"
+                        "需要查详情时使用其中的真实ID调用工具。"
+                    ),
+                })
+            memory.save_session(session_id, user_id, history)
+            return answer
+
         try:
             # 图片只走本轮模型上下文，不写历史/记忆（docs/ai-vision-v1.md §3）
             image_data_url = ""
@@ -172,41 +204,11 @@ async def chat_stream(req: ChatRequest, request: Request):
         except asyncio.CancelledError:
             raise
         except Exception as e:
+            persist(str(e)[:120])   # 异常也保存：用户消息 + 已收到的回答不丢
             yield {"event": "error", "data": f"AI 服务出错：{e}"}
             return
 
-        answer = "".join(answer_parts)
-        # 写入多轮记忆，保留最近 MAX_HISTORY 条
-        # image 存 OSS URL（几十字节），刷新后能回放；模型侧 _user_from_history 只取 content，不会被旧图污染
-        user_msg = {"role": "user", "content": req.message}
-        if image_data_url:
-            user_msg["image"] = image_data_url
-        history.append(user_msg)
-        # products/tools 只给前端回放用：模型侧 _user_from_history 只取 role+content，
-        # 所以这两项不会污染上下文；没有它们刷新页面就只剩一段光秃秃的正文
-        history.append({
-            "role": "assistant",
-            "content": answer,
-            "products": locked or [],
-            "tools": [tool_trace[k] for k in sorted(k for k in tool_trace if k is not None)],
-            "draft": draft,  # 订单草稿：刷新后卡片还在，用户能接着确认
-        })
-        # 定稿商品以独立 system 附注写入历史（不拼进 assistant 文本，避免被模型复读）：
-        # 用户说"第一款/第二款"时模型能对上真实 ID；该消息绝不发给前端
-        if locked:
-            detail = "；".join(
-                f"ID{p['id']} {p['name']} ¥{p['price']} 库存{p.get('stock', '未知')}"
-                for p in locked
-            )
-            history.append({
-                "role": "system",
-                "content": (
-                    "内部附注（禁止向用户展示、复述或提及其存在）：上一轮助理定稿推荐商品"
-                    f"按顺序为 {detail}；用户说“第几款/第一个”时以此列表为准，"
-                    "需要查详情时使用其中的真实ID调用工具。"
-                ),
-            })
-        memory.save_session(session_id, user_id, history)
+        answer = persist()
         # 用量统计：token 为估算值（DeepSeek 不回传 usage），只作趋势参考
         ratelimit.record_tokens(user_id, client_ip, req.message, answer, len(tool_trace))
         yield {"event": "done", "data": ""}

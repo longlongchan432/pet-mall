@@ -182,17 +182,19 @@ import api from '../api'
 // 欢迎语用工厂函数：parseSSE 会对最后一条消息 $set，共享对象引用会被改坏
 const greeting = () => ({ role: 'assistant', content: '您好！我是宠旅驿站 AI 导购，可以帮您找商品、查订单，试试下面的问题吧～' })
 
+// 会话 ID 按账号隔离存 localStorage：每个账号（含匿名）独立一个 key，
+// 不再因为"token 变了"就删掉会话 ID（那会让未登录→登录时历史"消失"）。
+const sessionKey = (token) => token ? 'ai_session_id_' + String(token).slice(0, 16) : 'ai_session_id_anon'
+const getSessionId = (token) => localStorage.getItem(sessionKey(token)) || ''
+const setSessionId = (token, sid) => localStorage.setItem(sessionKey(token), sid)
+const clearSessionId = (token) => localStorage.removeItem(sessionKey(token))
+
 export default {
   name: 'AiChat',
   data() {
-    // 会话 id 按登录账号隔离：换账号/退出后重登不复用上一账号的服务端会话历史
+    // 会话 id 按账号隔离：每个账号独立 key，刷新后能找回自己的会话
     const token = this.$store.state.user.token || ''
-    let sessionId = localStorage.getItem('ai_session_id') || ''
-    if ((localStorage.getItem('ai_session_token') || '') !== token) {
-      sessionId = ''
-      localStorage.removeItem('ai_session_id')
-      localStorage.removeItem('ai_session_token')
-    }
+    const sessionId = getSessionId(token)
     return {
       open: false,
       input: '',
@@ -222,6 +224,8 @@ export default {
   created() {
     // 刷新/重开后从 ai-service 回放本会话的可见历史（服务端已过滤内部附注）
     if (this.sessionId) this.loadHistory()
+    // 会话列表也提前加载，左侧展开时立刻有数据（不必等用户点开按钮）
+    this.loadSessions()
   },
   methods: {
     async loadHistory() {
@@ -249,8 +253,7 @@ export default {
     newSession() {
       if (this.controller) this.controller.abort()
       this.sessionId = ''
-      localStorage.removeItem('ai_session_id')
-      localStorage.removeItem('ai_session_token')
+      clearSessionId(this.$store.state.user.token || '')
       this.input = ''
       this.messages = [greeting()]
     },
@@ -272,8 +275,7 @@ export default {
     async switchSession(sid) {
       if (this.controller) this.controller.abort()
       this.sessionId = sid
-      localStorage.setItem('ai_session_id', sid)
-      localStorage.setItem('ai_session_token', this.$store.state.user.token || '')
+      setSessionId(this.$store.state.user.token || '', sid)
       this.sending = false
       this.messages = []
       await this.loadHistory()
@@ -552,8 +554,7 @@ export default {
 
           if (event === 'session') {
             this.sessionId = data
-            localStorage.setItem('ai_session_id', data)
-            localStorage.setItem('ai_session_token', this.$store.state.user.token || '')
+            setSessionId(this.$store.state.user.token || '', data)
           } else if (event === 'thinking') {
             // 思维链增量：先累积再整块渲染（思考块默认展开，出答案后自动收起）
             const last = this.messages[this.messages.length - 1]
