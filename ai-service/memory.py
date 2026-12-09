@@ -333,8 +333,10 @@ def stats() -> dict:
         return {"sessions": 0, "users": 0, "facts": 0}
 
 
-def _reset_for_test(clear_keys=True):
-    """仅供自测：重置客户端缓存。clear_keys=True 时连 Redis key 一起清（换测试前缀时用）。"""
+def _reset_for_test(clear_keys=False):
+    """仅供自测：重置客户端缓存。默认绝不清 key——
+    以前默认 True，_restore_memory() 切回真实前缀后调用会删光所有用户会话（2026-12-09 事故）。
+    只有切到 test 前缀准备隔离测试数据时，才显式传 clear_keys=True。"""
     global _client, _failed
     _fallback.clear()
     _fallback.update({"sessions": {}, "users": {}})

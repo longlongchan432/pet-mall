@@ -210,27 +210,33 @@ def test_cart_pet_tools_schemas():
     print("PASS: 购物车和宠物档案工具 schema 完整且参数正确")
 
 
+_temp_counter = [0]
+
+
 def _use_temp_memory():
-    """记忆测试用隔离的 Redis key 前缀，避免污染真实数据。返回 (原前缀, 临时前缀)。"""
+    """记忆测试用唯一隔离前缀，避免测试间串数据、更避免污染真实数据。"""
     original = config.MEMORY_KEY_PREFIX
-    temp_prefix = original + "test:"
+    _temp_counter[0] += 1
+    temp_prefix = original + f"test{_temp_counter[0]}:"
     config.MEMORY_KEY_PREFIX = temp_prefix
-    memory._reset_for_test()  # 清掉旧 key + 重置客户端缓存
+    memory._reset_for_test(clear_keys=False)  # 唯一前缀天然干净，无需删任何 key
     return (original, temp_prefix)
 
 
 def _restore_memory():
+    # 必须 clear_keys=False：此时前缀已切回真实的 petmall:ai:mem:，
+    # 用默认 clear_keys=True 会删光所有用户的真实会话和长期记忆（严重 bug）
     config.MEMORY_KEY_PREFIX = config.REDIS_PREFIX + "mem:"
-    memory._reset_for_test()
+    memory._reset_for_test(clear_keys=False)
 
 
 def test_memory_roundtrip():
     """写会话 → 重置进程缓存（模拟重启）→ 读回一致。"""
     tmp = _use_temp_memory()
     try:
-        memory.save_session("s1", 12, [{"role": "user", "content": "想买猫粮"}])
+        memory.save_session("s1", 77, [{"role": "user", "content": "想买猫粮"}])
         assert memory.get_history("s1") == [{"role": "user", "content": "想买猫粮"}], "会话写读不一致"
-        assert memory.get_session_user("s1") == "12", "会话归属用户未记录"
+        assert memory.get_session_user("s1") == "77", "会话归属用户未记录"
         memory._reset_for_test(clear_keys=False)  # 模拟进程重启：只断连接，不清 Redis 数据
         assert memory.get_history("s1") == [{"role": "user", "content": "想买猫粮"}], "重启后会话丢失"
         print("PASS: 会话记忆落盘，模拟重启后仍可读回")
@@ -264,6 +270,7 @@ def test_memory_forget():
     """关键词删除 + 全清。"""
     tmp = _use_temp_memory()
     try:
+        memory.clear_user("7")   # 先清干净，避免历史残留影响断言
         memory.add_fact("7", "养了一只3岁英短")
         memory.add_fact("7", "偏好国产粮")
         memory.add_fact("7", "住在上海")
@@ -309,7 +316,7 @@ def test_memory_injection_and_local_tools():
         async def run():
             async for kind, payload in agent.run_agent(
                 "我喜欢国产粮", [], token=None,
-                facts=[{"text": "养了一只3岁英短，名叫咪咪"}], user_id="12"):
+                facts=[{"text": "养了一只3岁英短，名叫咪咪"}], user_id="99"):
                 events.append((kind, payload))
 
         asyncio.run(run())
@@ -319,7 +326,7 @@ def test_memory_injection_and_local_tools():
         sys_msgs = [m for m in captured.get("messages", []) if m.get("role") == "system"]
         assert any("咪咪" in m.get("content", "") for m in sys_msgs), "长期记忆未注入 system"
         # 落盘断言：save_memory 被本地执行
-        facts = memory.get_facts("12")
+        facts = memory.get_facts("99")
         assert any("国产粮" in f.get("text", "") for f in facts), f"save_memory 未落盘: {facts}"
         # 事件断言：save_memory 成功会 yield memory 事件
         assert ("memory", "已记住") in events, f"未上报记忆事件: {events}"
@@ -351,6 +358,13 @@ def test_session_title():
 def test_session_ownership():
     """会话列表按归属过滤；跨用户删除被拒；未登录自洽；删除后列表收缩。"""
     tmp = _use_temp_memory()
+    # 彻底清 test 前缀（scan 可能漏，直接删固定 id），避免上次残留影响数量断言
+    r = memory._redis()
+    if r:
+        for sid in ("s-a1", "s-a2", "s-b1", "s-anon"):
+            r.delete(memory._k("session:" + sid))
+            for uid in ("", "12", "13"):
+                r.zrem(memory._k("sessions:" + uid), sid)
     try:
         memory.save_session("s-a1", 12, [{"role": "user", "content": "第一个会话"}])
         memory.save_session("s-a2", 12, [{"role": "user", "content": "第二个会话"}])
