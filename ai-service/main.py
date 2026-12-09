@@ -132,11 +132,14 @@ async def chat_stream(req: ChatRequest, request: Request):
             # 图片只走本轮模型上下文，不写历史/记忆（docs/ai-vision-v1.md §3）
             image_data_url = ""
             if req.image:
-                if len(req.image) > config.VISION_MAX_IMAGE_BYTES:
-                    yield {"event": "error", "data": "图片过大，请选择小于 1MB 的图片"}
-                    return
-                if not re.match(r"^data:image/(jpeg|png|webp);base64,", req.image):
+                # 两种来源：OSS URL（前端先上传，刷新后能回放）或 data URL（兼容老逻辑）
+                is_oss_url = bool(re.match(r"^https?://\S+$", req.image))
+                is_data_url = bool(re.match(r"^data:image/(jpeg|png|webp);base64,", req.image))
+                if not (is_oss_url or is_data_url):
                     yield {"event": "error", "data": "图片格式不支持，仅接受 jpg/png/webp"}
+                    return
+                if is_data_url and len(req.image) > config.VISION_MAX_IMAGE_BYTES:
+                    yield {"event": "error", "data": "图片过大，请选择小于 1MB 的图片"}
                     return
                 image_data_url = req.image
             async for kind, payload in run_agent(req.message, history, req.token or None, facts, user_id,
@@ -174,7 +177,11 @@ async def chat_stream(req: ChatRequest, request: Request):
 
         answer = "".join(answer_parts)
         # 写入多轮记忆，保留最近 MAX_HISTORY 条
-        history.append({"role": "user", "content": req.message})
+        # image 存 OSS URL（几十字节），刷新后能回放；模型侧 _user_from_history 只取 content，不会被旧图污染
+        user_msg = {"role": "user", "content": req.message}
+        if image_data_url:
+            user_msg["image"] = image_data_url
+        history.append(user_msg)
         # products/tools 只给前端回放用：模型侧 _user_from_history 只取 role+content，
         # 所以这两项不会污染上下文；没有它们刷新页面就只剩一段光秃秃的正文
         history.append({
@@ -221,6 +228,7 @@ async def chat_history(session_id: str = ""):
         {
             "role": m.get("role"),
             "content": m.get("content"),
+            "image": m.get("image"),
             "products": m.get("products") or [],
             "tools": m.get("tools") or [],
             "draft": m.get("draft"),

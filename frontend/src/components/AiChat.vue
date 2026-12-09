@@ -170,7 +170,7 @@
           @keyup.enter="send"
           :disabled="sending"
         />
-        <button @click="send" :disabled="sending || (!input.trim() && !imageDataUrl)">发送</button>
+        <button @click="send" :disabled="sending || imageUploading || (!input.trim() && !imageDataUrl)">发送</button>
       </div>
     </div>
   </div>
@@ -202,8 +202,9 @@ export default {
       controller: null,
       showSessions: false,   // 左侧会话列表开关
       sessionList: [],
-      imageDataUrl: '',      // 本轮待发送图片（压缩后的 data URL，不进历史）
-      imagePreview: ''
+      imageDataUrl: '',      // 本轮待发送图片（OSS URL 或 data URL 兜底）
+      imagePreview: '',
+      imageUploading: false  // 上传中禁用发送，避免竞态
     }
   },
   computed: {
@@ -451,8 +452,33 @@ export default {
             (this.$message && this.$message.error ? this.$message.error : alert)('图片压缩后仍过大，请换一张')
             return
           }
-          this.imageDataUrl = dataUrl
           this.imagePreview = dataUrl
+          this.imageDataUrl = ''   // 上传完成后填入 OSS URL
+          this.imageUploading = true
+          // 上传到 OSS，拿公网 URL：刷新后历史能回放图片，且不占 Redis
+          canvas.toBlob(async blob => {
+            const fd = new FormData()
+            fd.append('file', blob, 'chat-image.jpg')
+            try {
+              const token = this.$store.state.user.token || ''
+              const resp = await fetch('/api/file/upload', {
+                method: 'POST',
+                headers: token ? { 'Authorization': 'Bearer ' + token } : {},
+                body: fd
+              })
+              const r = await resp.json()
+              if (r.code === 200 && r.data && r.data.url) {
+                this.imageDataUrl = r.data.url
+              } else {
+                // 上传失败也能发图：退化成 data URL（本轮可见，刷新后无图）
+                this.imageDataUrl = dataUrl
+              }
+            } catch (err) {
+              this.imageDataUrl = dataUrl
+            } finally {
+              this.imageUploading = false
+            }
+          }, 'image/jpeg', 0.8)
         }
         img.src = reader.result
       }
@@ -465,7 +491,7 @@ export default {
     },
     async send() {
       const text = this.input.trim()
-      if ((!text && !this.imageDataUrl) || this.sending) return
+      if ((!text && !this.imageDataUrl) || this.sending || this.imageUploading) return
       this.input = ''
       const image = this.imageDataUrl
       this.clearImage()
