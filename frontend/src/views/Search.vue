@@ -44,7 +44,11 @@
                   <div class="product-info">
                     <h3 class="product-name">{{ product.name }}</h3>
                     <p class="product-price">¥{{ product.price }}</p>
-                    <p class="product-sales">已售{{ product.sales || 0 }}</p>
+                    <p class="product-meta">
+                      <span>{{ product.reviewCount || 0 }}条评价</span>
+                      <span>已售{{ product.sales || 0 }}</span>
+                    </p>
+                    <p class="product-shop">{{ product.merchantName || '宠旅驿站' }}</p>
                   </div>
                 </div>
               </el-col>
@@ -243,10 +247,20 @@ export default {
   font-weight: bold;
 }
 
-.product-sales {
+.product-meta {
   color: #999;
   font-size: 12px;
   margin-top: 4px;
+  display: flex;
+  gap: 12px;
+}
+.product-shop {
+  color: #aaa;
+  font-size: 12px;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pagination {

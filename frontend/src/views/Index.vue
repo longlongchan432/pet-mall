@@ -23,6 +23,34 @@
             </el-carousel>
           </div>
 
+          <!-- 秒杀楼层：京东式限时抢购区块 -->
+          <div v-if="seckillBanners.length" class="seckill-section">
+            <div class="section-title">
+              <i class="el-icon-time"></i>
+              <span>限时秒杀</span>
+              <span class="seckill-section-tip">每日好货 低价抢购</span>
+            </div>
+            <div class="seckill-grid">
+              <div v-for="a in seckillBanners" :key="a.activityId" class="seckill-card" @click="goToDetail(a.productId)">
+                <div class="seckill-card-img">
+                  <img :src="a.image" :alt="a.title" loading="lazy">
+                  <span class="seckill-off" v-if="a.price && a.seckillPrice && a.seckillPrice < a.price">
+                    {{ Math.round(a.seckillPrice / a.price * 10) }}折
+                  </span>
+                </div>
+                <div class="seckill-card-name">{{ a.title }}</div>
+                <div class="seckill-card-price">
+                  <span class="seckill-now">¥{{ a.seckillPrice || a.price }}</span>
+                  <span class="seckill-old" v-if="a.seckillPrice && a.price">¥{{ a.price }}</span>
+                </div>
+                <div class="seckill-card-foot">
+                  <span class="seckill-countdown">{{ a.countdown || '计算中' }}</span>
+                  <span class="seckill-progress">仅剩{{ a.stock }}件</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- 商品推荐 -->
           <div class="recommend-section">
             <div class="section-title">
@@ -104,7 +132,11 @@
                   <div class="product-info">
                     <h3 class="product-name">{{ product.name }}</h3>
                     <p class="product-price">¥{{ product.price }}</p>
-                    <p class="product-sales">已售{{ product.sales || 0 }}</p>
+                    <p class="product-meta">
+                      <span>{{ product.reviewCount || 0 }}条评价</span>
+                      <span>已售{{ product.sales || 0 }}</span>
+                    </p>
+                    <p class="product-shop">{{ product.merchantName || '宠旅驿站' }}</p>
                   </div>
                 </div>
               </el-col>
@@ -393,6 +425,42 @@ export default {
   font-weight: 600;
 }
 
+/* 秒杀楼层 */
+.seckill-section {
+  margin: 30px 0;
+  background: #fff;
+  padding: 24px;
+  border-radius: 12px;
+}
+.seckill-section .section-title { margin-bottom: 20px; }
+.seckill-section-tip {
+  font-size: 13px; color: #f56c6c; font-weight: normal; margin-left: 12px;
+}
+.seckill-grid { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 6px; }
+.seckill-card {
+  flex: 0 0 180px; cursor: pointer; border: 1px solid #f0f0f0;
+  border-radius: 8px; overflow: hidden; transition: box-shadow .2s;
+}
+.seckill-card:hover { box-shadow: 0 4px 14px rgba(0,0,0,.12); }
+.seckill-card-img { position: relative; height: 150px; background: #f8f8f8; }
+.seckill-card-img img { width: 100%; height: 100%; object-fit: cover; }
+.seckill-off {
+  position: absolute; top: 6px; left: 6px; background: #f5222d; color: #fff;
+  font-size: 11px; padding: 2px 6px; border-radius: 4px;
+}
+.seckill-card-name {
+  font-size: 13px; padding: 8px 10px 0; height: 38px; overflow: hidden;
+  text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.seckill-card-price { padding: 6px 10px; }
+.seckill-now { color: #f56c6c; font-size: 17px; font-weight: bold; }
+.seckill-old { color: #bbb; font-size: 12px; text-decoration: line-through; margin-left: 6px; }
+.seckill-card-foot {
+  display: flex; justify-content: space-between; padding: 0 10px 10px;
+  font-size: 11px; color: #909399;
+}
+.seckill-countdown { color: #f56c6c; font-weight: 600; }
+
 /* 商品推荐样式 */
 .recommend-section {
   margin: 40px 0;
@@ -581,12 +649,20 @@ export default {
   margin-bottom: 8px;
 }
 
-.product-sales {
+.product-meta {
   color: #909399;
-  font-size: 13px;
+  font-size: 12px;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.product-shop {
+  color: #a8abb2;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pagination {

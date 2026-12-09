@@ -18,6 +18,7 @@ public class Product {
     private String merchantName;
     private Integer status; // 0-下架 1-上架
     private Integer sales; // 销量
+    private Integer reviewCount; // 评价数（列表子查询带出，非表字段）
     private Date createTime;
     private Date updateTime;
 }

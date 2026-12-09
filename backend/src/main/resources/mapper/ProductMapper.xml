@@ -14,12 +14,19 @@
         <result column="merchant_name" property="merchantName"/>
         <result column="status" property="status"/>
         <result column="sales" property="sales"/>
+        <result column="review_count" property="reviewCount"/>
         <result column="create_time" property="createTime"/>
         <result column="update_time" property="updateTime"/>
     </resultMap>
 
+    <!-- 评价数：一条子查询带出，避免列表 N+1 逐条查评价 -->
+    <sql id="reviewCountCol">
+        (SELECT COUNT(*) FROM review r WHERE r.product_id = p.id AND r.status = 1) AS review_count
+    </sql>
+
     <select id="selectById" resultMap="BaseResultMap">
-        SELECT p.*, c.name as category_name, u.username as merchant_name
+        SELECT p.*, c.name as category_name, u.username as merchant_name,
+               <include refid="reviewCountCol"/>
         FROM product p
         LEFT JOIN category c ON p.category_id = c.id
         LEFT JOIN user u ON p.merchant_id = u.id
@@ -62,7 +69,8 @@
     </sql>
 
     <select id="selectList" resultMap="BaseResultMap">
-        SELECT p.*, c.name as category_name, u.username as merchant_name
+        SELECT p.*, c.name as category_name, u.username as merchant_name,
+               <include refid="reviewCountCol"/>
         FROM product p
         LEFT JOIN category c ON p.category_id = c.id
         LEFT JOIN user u ON p.merchant_id = u.id
@@ -80,7 +88,8 @@
     </select>
 
     <select id="selectByKeyword" resultMap="BaseResultMap">
-        SELECT p.*, c.name as category_name, u.username as merchant_name
+        SELECT p.*, c.name as category_name, u.username as merchant_name,
+               <include refid="reviewCountCol"/>
         FROM product p
         LEFT JOIN category c ON p.category_id = c.id
         LEFT JOIN user u ON p.merchant_id = u.id
