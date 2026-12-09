@@ -55,10 +55,10 @@
             </el-select>
           </el-form-item>
           <el-form-item label="物流单号">
-            <el-input v-model="shipForm.logisticsNo" placeholder="按所选公司格式填写"></el-input>
+            <el-input v-model="shipForm.logisticsNo" :placeholder="trackingNoHint"></el-input>
           </el-form-item>
           <el-form-item v-if="!validTrackingNo" label-width="100px">
-            <span class="track-tip">单号格式与所选物流公司不符，请核对后重试</span>
+            <span class="track-tip">{{ trackingNoHint }}（当前填的 {{ shipForm.logisticsNo || '为空' }} 不符合）</span>
           </el-form-item>
         </el-form>
         <div slot="footer">
@@ -96,6 +96,18 @@ export default {
         YD: /^\d{12,15}$/, JD: /^\d{12,15}$/, EMS: /^[A-Z]{2}\d{9}CN$/, POST: /^\d{13}$/
       }
       return !no || rules[this.shipForm.logisticsCompany]?.test(no) !== false
+    },
+    trackingNoHint() {
+      const hints = {
+        SF: '顺丰：12位数字，如 123456789012',
+        ZTO: '中通：12~15位数字，如 123456789012',
+        YTO: '圆通：12~15位数字，如 123456789012',
+        YD: '韵达：12~15位数字，如 123456789012',
+        JD: '京东：12~15位数字，如 123456789012',
+        EMS: 'EMS：2字母+9数字+CN，如 AB123456789CN',
+        POST: '邮政：13位数字，如 1234567890123'
+      }
+      return hints[this.shipForm.logisticsCompany] || '请输入物流单号'
     }
   },
   mounted() {
