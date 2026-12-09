@@ -591,3 +591,11 @@ CREATE TABLE IF NOT EXISTS `logistics_trace` (
   PRIMARY KEY (`id`),
   KEY `idx_record_seq` (`record_id`, `seq`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='物流轨迹明细表';
+
+-- ── 高频查询索引（docs/perf/sql-tuning.md 的 EXPLAIN 结论）──────
+-- 商品列表：WHERE status=? ORDER BY create_time DESC → 消除全表扫描和 filesort
+ALTER TABLE product ADD INDEX idx_status_create (status, create_time, id);
+-- 评价分页：WHERE product_id=? AND status=1 ORDER BY create_time DESC → 消除 filesort
+ALTER TABLE review ADD INDEX idx_product_status_time (product_id, status, create_time);
+-- 支付定时查单：WHERE payment_method=? AND status=0 AND create_time>=? ORDER BY create_time
+ALTER TABLE payment ADD INDEX idx_method_status_time (payment_method, status, create_time);
