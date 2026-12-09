@@ -67,6 +67,19 @@ class LogisticsServiceImplTest {
     }
 
     @Test
+    void duplicateTrackingNo_isRejected() {
+        when(mapper.selectByOrderId(1L)).thenReturn(null);
+        when(mapper.countByTrackingNo("123456789012")).thenReturn(1);
+        try {
+            service.createRecord(1L, "ZTO", "123456789012");
+            fail("重复单号应抛异常");
+        } catch (IllegalArgumentException e) {
+            assertTrue(e.getMessage().contains("已被其它订单使用"));
+        }
+        verify(mapper, never()).insertRecord(any());
+    }
+
+    @Test
     void companies_containsSeven() {
         assertEquals(7, service.companies().size(), "应有7家物流公司");
     }

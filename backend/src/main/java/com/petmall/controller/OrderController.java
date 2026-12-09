@@ -161,6 +161,10 @@ public class OrderController {
         }
         String err = logisticsService.validateTrackingNo(code, logisticsNo);
         if (err != null) return Result.error(400, err);
+        // 单号唯一校验必须在改订单状态之前，否则状态改了却建单失败会数据不一致
+        if (logisticsService.isTrackingNoUsed(logisticsNo)) {
+            return Result.error(400, "该物流单号已被其它订单使用（" + logisticsNo + "），请换一个");
+        }
         final String finalCode = code;
         Order order = orderService.getOrderById(orderId);
         if (order == null) {
@@ -176,7 +180,6 @@ public class OrderController {
         if (orderService.shipOrder(orderId, logisticsNo, logisticsServiceImpl.companies().stream()
                 .filter(c -> c.get("code").equals(finalCode)).map(c -> c.get("name")).findFirst().orElse(companyCode))) {
             logisticsService.createRecord(orderId, code, logisticsNo);
-       
             return Result.success("发货成功");
         }
         return Result.error("发货失败");

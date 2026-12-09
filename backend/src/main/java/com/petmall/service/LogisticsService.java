@@ -8,6 +8,9 @@ public interface LogisticsService {
     /** 校验物流公司+单号格式，错误返回提示；合法返回 null。 */
     String validateTrackingNo(String companyCode, String trackingNo);
 
+    /** 单号是否已被占用（在改订单状态之前调用，避免状态改了却建单失败）。 */
+    boolean isTrackingNoUsed(String trackingNo);
+
     /** 发货：建运单 + 生成 5 条轨迹节点（status=0 待发生）。 */
     void createRecord(Long orderId, String companyCode, String trackingNo);
 

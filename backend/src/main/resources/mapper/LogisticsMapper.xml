@@ -34,6 +34,10 @@
         SELECT * FROM logistics_record WHERE order_id = #{orderId}
     </select>
 
+    <select id="countByTrackingNo" resultType="int">
+        SELECT COUNT(*) FROM logistics_record WHERE tracking_no = #{trackingNo}
+    </select>
+
     <update id="signRecord">
         UPDATE logistics_record SET status = 1 WHERE order_id = #{orderId}
     </update>

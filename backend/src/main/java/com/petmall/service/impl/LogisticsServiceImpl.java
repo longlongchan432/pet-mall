@@ -48,6 +48,11 @@ public class LogisticsServiceImpl implements LogisticsService {
         return null;
     }
 
+    @Override
+    public boolean isTrackingNoUsed(String trackingNo) {
+        return trackingNo != null && mapper.countByTrackingNo(trackingNo) > 0;
+    }
+
     /** 供前端下拉：[[{code,name}]]。 */
     public List<Map<String, String>> companies() {
         List<Map<String, String>> out = new ArrayList<>();
@@ -63,6 +68,10 @@ public class LogisticsServiceImpl implements LogisticsService {
     @Transactional
     public void createRecord(Long orderId, String companyCode, String trackingNo) {
         if (mapper.selectByOrderId(orderId) != null) return;  // 幂等：一单一运单
+        // 单号唯一约束的友好校验：重复时抛业务异常，不让 DB 抛 DuplicateKey 变成 500
+        if (mapper.countByTrackingNo(trackingNo) > 0) {
+            throw new IllegalArgumentException("该物流单号已被其它订单使用（" + trackingNo + "），请换一个");
+        }
 
         String[] company = COMPANIES.get(companyCode);
         LogisticsRecord rec = new LogisticsRecord();

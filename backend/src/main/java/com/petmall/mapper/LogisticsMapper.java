@@ -11,6 +11,8 @@ import java.util.List;
 public interface LogisticsMapper {
     int insertRecord(LogisticsRecord record);
     LogisticsRecord selectByOrderId(@Param("orderId") Long orderId);
+    /** 单号是否已被其它运单占用（uk_tracking_no 唯一约束的友好校验）。 */
+    int countByTrackingNo(@Param("trackingNo") String trackingNo);
     int signRecord(@Param("orderId") Long orderId);
 
     int insertTrace(LogisticsTrace trace);
