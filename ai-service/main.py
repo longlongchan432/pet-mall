@@ -58,6 +58,7 @@ class ChatRequest(BaseModel):
     message: str
     session_id: str = ""
     token: str = ""  # 商城 JWT，用于查询订单；未登录则为空
+    image: str = ""  # 可选：data:image/<type>;base64,...（视觉模型用，不落历史）
 
 
 @app.get("/health")
@@ -128,7 +129,18 @@ async def chat_stream(req: ChatRequest, request: Request):
         tool_trace = {}  # seq -> 工具事件（running 被 ok/error 覆盖），随回答一起落盘
         draft = None  # 本轮订单草稿，落盘后刷新页面卡片还在
         try:
-            async for kind, payload in run_agent(req.message, history, req.token or None, facts, user_id):
+            # 图片只走本轮模型上下文，不写历史/记忆（docs/ai-vision-v1.md §3）
+            image_data_url = ""
+            if req.image:
+                if len(req.image) > config.VISION_MAX_IMAGE_BYTES:
+                    yield {"event": "error", "data": "图片过大，请选择小于 1MB 的图片"}
+                    return
+                if not re.match(r"^data:image/(jpeg|png|webp);base64,", req.image):
+                    yield {"event": "error", "data": "图片格式不支持，仅接受 jpg/png/webp"}
+                    return
+                image_data_url = req.image
+            async for kind, payload in run_agent(req.message, history, req.token or None, facts, user_id,
+                                                 image_data_url=image_data_url):
                 if kind == "token":
                     answer_parts.append(payload)
                     yield {"event": "token", "data": payload}

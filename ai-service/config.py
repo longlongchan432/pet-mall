@@ -13,7 +13,8 @@ if _env_file.exists():
 
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
-LLM_MODEL = os.environ.get("LLM_MODEL", "deepseek-chat")
+LLM_MODEL = os.environ.get("LLM_MODEL", "deepseek-flash")  # V4.1 Flash，原生多模态视觉（docs/ai-vision-v1.md）
+VISION_MAX_IMAGE_BYTES = int(os.environ.get("VISION_MAX_IMAGE_BYTES", 2 * 1024 * 1024))  # base64 上限
 MALL_API_BASE = os.environ.get("MALL_API_BASE", "http://localhost:8080/api")
 
 # 多轮对话保留的历史消息条数（节省 token）

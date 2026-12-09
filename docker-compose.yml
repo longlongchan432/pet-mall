@@ -114,7 +114,7 @@ services:
       TZ: Asia/Shanghai
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:?请在项目根目录 .env 里填 DEEPSEEK_API_KEY}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
-      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}   # V4.1 Flash，原生视觉（docs/ai-vision-v1.md）
       # 容器里的「本机后端」是 petmall-backend 这个服务名
       MALL_API_BASE: http://petmall-backend:8080/api
       # Redis 限流与用量统计：容器同网段用服务名互访，不走宿主机 6390

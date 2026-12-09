@@ -154,14 +154,22 @@
         <span v-if="isLogin" @click="ask('我的订单发货了吗？')">📦 查订单</span>
       </div>
 
+      <div v-if="imagePreview" class="ai-image-preview">
+        <img :src="imagePreview" alt="待发送图片"/>
+        <span @click="clearImage">×</span>
+      </div>
       <div class="ai-input">
+        <label class="ai-image-btn" title="发送图片给 AI 看（仅本轮有效）">
+          <input type="file" accept="image/png,image/jpeg,image/webp" @change="onImageSelected" :disabled="sending"/>
+          🖼
+        </label>
         <input
           v-model="input"
           placeholder="问问我，比如：猫砂哪款好？"
           @keyup.enter="send"
           :disabled="sending"
         />
-        <button @click="send" :disabled="sending || !input.trim()">发送</button>
+        <button @click="send" :disabled="sending || (!input.trim() && !imageDataUrl)">发送</button>
       </div>
     </div>
   </div>
@@ -192,7 +200,9 @@ export default {
       sessionId,
       controller: null,
       showSessions: false,   // 左侧会话列表开关
-      sessionList: []
+      sessionList: [],
+      imageDataUrl: '',      // 本轮待发送图片（压缩后的 data URL，不进历史）
+      imagePreview: ''
     }
   },
   computed: {
@@ -416,11 +426,49 @@ export default {
         el.scrollTop = el.scrollHeight
       })
     },
+    // 选图 → canvas 压缩（最长边1024px、quality 0.8）→ data URL，只存在本轮
+    onImageSelected(e) {
+      const file = e.target.files && e.target.files[0]
+      if (!file) return
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+        this.$message && this.$message.error ? this.$message.error('仅支持 jpg/png/webp') : alert('仅支持 jpg/png/webp')
+        e.target.value = ''
+        return
+      }
+      const reader = new FileReader()
+      reader.onload = () => {
+        const img = new Image()
+        img.onload = () => {
+          const max = 1024
+          const scale = Math.min(1, max / Math.max(img.width, img.height))
+          const canvas = document.createElement('canvas')
+          canvas.width = Math.round(img.width * scale)
+          canvas.height = Math.round(img.height * scale)
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height)
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.8)
+          if (dataUrl.length > 2 * 1024 * 1024) {
+            (this.$message && this.$message.error ? this.$message.error : alert)('图片压缩后仍过大，请换一张')
+            return
+          }
+          this.imageDataUrl = dataUrl
+          this.imagePreview = dataUrl
+        }
+        img.src = reader.result
+      }
+      reader.readAsDataURL(file)
+      e.target.value = ''
+    },
+    clearImage() {
+      this.imageDataUrl = ''
+      this.imagePreview = ''
+    },
     async send() {
       const text = this.input.trim()
-      if (!text || this.sending) return
+      if ((!text && !this.imageDataUrl) || this.sending) return
       this.input = ''
-      this.messages.push({ role: 'user', content: text })
+      const image = this.imageDataUrl
+      this.clearImage()
+      this.messages.push({ role: 'user', content: text || '(发送了一张图片)' })
       this.messages.push({ role: 'assistant', content: '', thinking: '', thinkOpen: true, tools: [] })
       this.sending = true
       this.scrollBottom()
@@ -433,7 +481,8 @@ export default {
           body: JSON.stringify({
             message: text,
             session_id: this.sessionId,
-            token: this.$store.state.user.token || ''
+            token: this.$store.state.user.token || '',
+            image: image
           }),
           signal: this.controller.signal
         })
@@ -946,4 +995,22 @@ export default {
   font-size: 14px;
 }
 .ai-input button:disabled { background: #ccc; cursor: not-allowed; }
+.ai-image-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; border-radius: 8px; cursor: pointer;
+  border: 1px solid #ddd; font-size: 17px; flex-shrink: 0;
+}
+.ai-image-btn:hover { border-color: #ff9a56; background: #fff7f0; }
+.ai-image-btn input { display: none; }
+.ai-image-preview {
+  position: relative; display: inline-block; margin: 8px 0 0 12px;
+}
+.ai-image-preview img {
+  max-width: 120px; max-height: 120px; border-radius: 8px; border: 1px solid #ddd;
+}
+.ai-image-preview span {
+  position: absolute; top: -8px; right: -8px; width: 20px; height: 20px;
+  border-radius: 50%; background: #333; color: #fff; text-align: center;
+  line-height: 20px; cursor: pointer; font-size: 15px;
+}
 </style>
