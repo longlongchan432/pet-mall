@@ -40,7 +40,7 @@ public class PhoneAuthServiceImpl implements PhoneAuthService {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private static final java.util.Set<String> SCENES =
-            new java.util.HashSet<>(Arrays.asList("login", "register", "reset"));
+            new java.util.HashSet<>(Arrays.asList("login", "register", "reset", "merchant-register"));
 
     @Autowired private RedissonClient redisson;
     @Autowired private SmsService smsService;
@@ -81,14 +81,35 @@ public class PhoneAuthServiceImpl implements PhoneAuthService {
 
     @Override
     public Map<String, Object> registerWithCode(String phone, String code, String password) {
+        return registerWithRole(phone, code, password, "register", 0);
+    }
+
+    @Override
+    public Map<String, Object> merchantLoginWithCode(String phone, String code) {
+        User user = verifyAndGetUser(phone, code, "login", false);  // 商家账号必须已存在
+        if (user.getRole() == null || user.getRole() != 1) {
+            throw new RuntimeException("该手机号不是商家账号");
+        }
+        return issue(user);
+    }
+
+    @Override
+    public Map<String, Object> merchantRegisterWithCode(String phone, String code, String password) {
+        // 一个手机号一个账号：不管原来是什么角色都拒绝
+        return registerWithRole(phone, code, password, "merchant-register", 1);
+    }
+
+    /** 通用注册：手机号唯一 + 指定场景验证码 + 指定角色（docs/merchant-phone-auth-v1.md §1）。 */
+    private Map<String, Object> registerWithRole(String phone, String code, String password,
+                                                  String scene, int role) {
         User existing = userMapper.selectByPhone(phone);
         if (existing != null) throw new RuntimeException("手机号已注册");
         if (password == null || password.trim().length() < 6) throw new RuntimeException("密码至少 6 位");
 
-        verifyCodeOnly(phone, code, "register");  // 先验证，通过后才建用户
-        User user = createUser(phone);
+        verifyCodeOnly(phone, code, scene);  // 场景隔离：用户码不能注册商家
+        User user = createUser(phone, role);
         user.setPassword(DigestUtils.md5DigestAsHex(password.getBytes()));
-        userMapper.updatePassword(user.getId(), user.getPassword());  // 补密码
+        userMapper.updatePassword(user.getId(), user.getPassword());
         return issue(user);
     }
 
@@ -118,7 +139,7 @@ public class PhoneAuthServiceImpl implements PhoneAuthService {
         User user = userMapper.selectByPhone(phone);
         if (user == null) {
             if (!allowCreate) throw new RuntimeException("手机号未注册");
-            user = createUser(phone);
+            user = createUser(phone, 0);
         }
         if (user.getStatus() != null && user.getStatus() == 0) {
             throw new RuntimeException("账号已被禁用");
@@ -148,7 +169,7 @@ public class PhoneAuthServiceImpl implements PhoneAuthService {
     }
 
     /** 手机号自动注册：随机用户名 + 随机初始密码（DB 的 password NOT NULL）+ 默认角色/状态。 */
-    private User createUser(String phone) {
+    private User createUser(String phone, int role) {
         User user = new User();
         user.setPhone(phone);
         user.setUsername("pet_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10));
@@ -156,7 +177,7 @@ public class PhoneAuthServiceImpl implements PhoneAuthService {
         // 该用户走验证码登录，密码无实际用途，后续可通过重置密码设置。
         user.setPassword(DigestUtils.md5DigestAsHex(
                 UUID.randomUUID().toString().getBytes()));
-        user.setRole(0);
+        user.setRole(role);
         user.setStatus(1);
         user.setCreateTime(new Date());
         userMapper.insert(user);

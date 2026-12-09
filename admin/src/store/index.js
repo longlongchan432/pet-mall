@@ -34,6 +34,29 @@ export default new Vuex.Store({
       }
       return false
     },
+    async sendSmsCode(_ctx, { phone, scene }) {
+      const res = await api.post('/user/sms/send', { phone, scene })
+      if (res.code === 200) return true
+      throw new Error(res.message || '验证码发送失败')
+    },
+    async merchantPhoneLogin({ commit }, { phone, code }) {
+      const res = await api.post('/user/merchant/phone/login', { phone, code })
+      if (res.code === 200) {
+        commit('SET_TOKEN', res.data.token)
+        commit('SET_USER_INFO', res.data.user)
+        return true
+      }
+      throw new Error(res.message || '登录失败')
+    },
+    async merchantPhoneRegister({ commit }, { phone, code, password }) {
+      const res = await api.post('/user/merchant/phone/register', { phone, code, password })
+      if (res.code === 200) {
+        commit('SET_TOKEN', res.data.token)
+        commit('SET_USER_INFO', res.data.user)
+        return true
+      }
+      throw new Error(res.message || '注册失败')
+    },
     async getUserInfo({ commit }) {
       const res = await api.get('/user/info')
       if (res.code === 200) {

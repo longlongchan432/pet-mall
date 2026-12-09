@@ -115,6 +115,28 @@ public class UserController {
         }
     }
 
+    /** 商家手机号验证码登录（只放行 role=1，docs/merchant-phone-auth-v1.md）。 */
+    @PostMapping("/merchant/phone/login")
+    public Result<Map<String, Object>> merchantPhoneLogin(@RequestBody Map<String, String> params) {
+        try {
+            return Result.success(phoneAuthService.merchantLoginWithCode(
+                    params.get("phone"), params.get("code")));
+        } catch (RuntimeException e) {
+            return Result.error(400, e.getMessage());
+        }
+    }
+
+    /** 商家手机号注册（一个手机号一个账号，merchant-register 场景验证码）。 */
+    @PostMapping("/merchant/phone/register")
+    public Result<Map<String, Object>> merchantPhoneRegister(@RequestBody Map<String, String> params) {
+        try {
+            return Result.success(phoneAuthService.merchantRegisterWithCode(
+                    params.get("phone"), params.get("code"), params.get("password")));
+        } catch (RuntimeException e) {
+            return Result.error(400, e.getMessage());
+        }
+    }
+
     /** 手机号重置密码。 */
     @PostMapping("/phone/reset-password")
     public Result<String> phoneResetPassword(@RequestBody Map<String, String> params) {

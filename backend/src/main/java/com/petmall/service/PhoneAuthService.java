@@ -15,4 +15,10 @@ public interface PhoneAuthService {
 
     /** 手机号重置密码。 */
     String resetPasswordWithCode(String phone, String code, String newPassword);
+
+    /** 商家验证码登录：只放行 role=1 的账号（docs/merchant-phone-auth-v1.md）。 */
+    Map<String, Object> merchantLoginWithCode(String phone, String code);
+
+    /** 商家手机号注册：手机号未被占用 + merchant-register 场景验证码 → role=1。 */
+    Map<String, Object> merchantRegisterWithCode(String phone, String code, String password);
 }
