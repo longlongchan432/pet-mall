@@ -23,7 +23,7 @@
                 <span class="status">{{ getStatusText(order.status) }}</span>
               </div>
               <div v-for="item in order.orderItems" :key="item.id" class="order-item">
-                <img :src="getImageUrl(item.productImage)" alt="">
+                <img :src="getImageUrl(item.productImage)" alt="" loading="lazy">
                 <div class="item-info">
                   <h4>{{ item.productName }}</h4>
                   <p>¥{{ item.price }} x {{ item.quantity }}</p>
@@ -82,7 +82,7 @@
           <p class="order-review-tip">本订单包含以下商品，点击「去评价」对对应商品进行评价</p>
           <div v-if="currentOrderForReview" class="order-review-items">
             <div v-for="item in currentOrderForReview.orderItems" :key="item.id" class="order-review-item">
-              <img :src="getImageUrl(item.productImage)" alt="" class="item-thumb">
+              <img :src="getImageUrl(item.productImage)" alt="" loading="lazy" class="item-thumb">
               <span class="item-name">{{ item.productName }}</span>
               <el-button
                 type="text"

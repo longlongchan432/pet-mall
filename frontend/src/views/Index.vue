@@ -34,7 +34,7 @@
                 <el-carousel-item v-for="product in recommendProducts" :key="product.id">
                   <div class="product-card recommend-card" @click="goToDetail(product.id)">
                     <div class="product-image">
-                      <img :src="getImageUrl(product.image)" :alt="product.name" @error="handleImageError">
+                      <img :src="getImageUrl(product.image)" :alt="product.name" loading="lazy" @error="handleImageError">
                       <div class="hot-badge" v-if="product.sales > 100">
                         <i class="el-icon-star-on"></i>
                         热销
@@ -99,7 +99,7 @@
               >
                 <div class="product-card" @click="goToDetail(product.id)">
                   <div class="product-image">
-                    <img :src="getImageUrl(product.image)" :alt="product.name" @error="handleImageError">
+                    <img :src="getImageUrl(product.image)" :alt="product.name" loading="lazy" @error="handleImageError">
                   </div>
                   <div class="product-info">
                     <h3 class="product-name">{{ product.name }}</h3>

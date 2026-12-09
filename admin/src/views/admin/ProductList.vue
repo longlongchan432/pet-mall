@@ -8,6 +8,7 @@
             <img 
               :src="getImageUrl(scope.row.image)" 
               alt="商品图片" 
+              loading="lazy"
               class="product-image"
               @error="handleImageError"
             />

@@ -73,7 +73,7 @@
               @click="goProduct(p.id)"
               :title="'查看 ' + p.name"
             >
-              <img class="ai-card-img" :src="p.image" alt="" @error="onImgError"/>
+              <img class="ai-card-img" :src="p.image" alt="" loading="lazy" @error="onImgError"/>
               <div class="ai-card-info">
                 <div class="ai-card-name">{{ p.name }}</div>
                 <div class="ai-card-meta">
@@ -114,7 +114,7 @@
             <template v-else>
               <div class="ai-order-items">
                 <div v-for="it in m.draft.items" :key="it.productId" class="ai-order-item">
-                  <img class="ai-order-img" :src="it.image" alt="" @error="onImgError"/>
+                  <img class="ai-order-img" :src="it.image" alt="" loading="lazy" @error="onImgError"/>
                   <div class="ai-order-info">
                     <div class="ai-order-name">{{ it.name }}</div>
                     <div class="ai-order-meta">¥{{ it.price }} × {{ it.quantity }}</div>

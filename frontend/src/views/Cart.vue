@@ -19,7 +19,7 @@
                 <el-table-column label="商品" width="350">
                   <template slot-scope="scope">
                     <div class="product-cell">
-                      <img :src="getImageUrl(scope.row.productImage)" :alt="scope.row.productName" @error="handleImageError" class="product-img">
+                      <img :src="getImageUrl(scope.row.productImage)" :alt="scope.row.productName" loading="lazy" @error="handleImageError" class="product-img">
                       <div class="product-info">
                         <div class="product-name">{{ scope.row.productName }}</div>
                       </div>
