@@ -62,6 +62,7 @@
               </span>
             </div>
           </div>
+          <div v-if="m.image" class="ai-sent-image"><img :src="m.image" alt="用户发送的图片"/></div>
           <div v-if="m.content" class="ai-bubble" v-html="fmt(m.content)"></div>
           <div v-if="m.memory" class="ai-memory">🧠 {{ m.memory }}</div>
           <div v-if="m.products && m.products.length" class="ai-cards">
@@ -161,7 +162,7 @@
       <div class="ai-input">
         <label class="ai-image-btn" title="发送图片给 AI 看（仅本轮有效）">
           <input type="file" accept="image/png,image/jpeg,image/webp" @change="onImageSelected" :disabled="sending"/>
-          🖼
+          📷
         </label>
         <input
           v-model="input"
@@ -468,7 +469,7 @@ export default {
       this.input = ''
       const image = this.imageDataUrl
       this.clearImage()
-      this.messages.push({ role: 'user', content: text || '(发送了一张图片)' })
+      this.messages.push({ role: 'user', content: text || '这张图帮我看看', image: image })
       this.messages.push({ role: 'assistant', content: '', thinking: '', thinkOpen: true, tools: [] })
       this.sending = true
       this.scrollBottom()
@@ -1012,5 +1013,10 @@ export default {
   position: absolute; top: -8px; right: -8px; width: 20px; height: 20px;
   border-radius: 50%; background: #333; color: #fff; text-align: center;
   line-height: 20px; cursor: pointer; font-size: 15px;
+}
+.ai-sent-image { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+.ai-sent-image img {
+  max-width: 180px; max-height: 180px; border-radius: 10px;
+  border: 1px solid rgba(0,0,0,.08);
 }
 </style>
