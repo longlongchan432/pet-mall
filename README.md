@@ -559,7 +559,7 @@ AI 服务采用三重防编造机制：
 AI 导购带两层持久记忆（设计文档：`docs/ai-memory-v1.md`，本地不入库）：
 
 - **L1 会话记忆**：多轮对话存 Redis Hash（TTL 7 天，对话时续期），重启服务或刷新页面后上下文不丢；`GET /api/chat/history` 供前端回放（已过滤内部附注）。会话索引用 ZSet，超 200 个时 LRU 淘汰最旧。
-- **L2 用户长期记忆**：模型主动调用 `save_memory` 记录跨会话事实（宠物名、过敏、品牌偏好等），每轮自动注入；每用户上限 20 条，支持去重、关键词删除和一键清空（`GET /api/memory/list`、`DELETE /api/memory/clear`，Bearer 商城 token 鉴权）。存 Redis List，TTL 30 天。
+- **L2 用户长期记忆**：模型主动调用 `save_memory` 记录跨会话事实（宠物名、过敏、品牌偏好等），每轮自动注入；每用户上限 20 条，支持去重、关键词删除和一键清空（`GET /api/memory/list`、`DELETE /api/memory/clear`，Bearer 商城 token 鉴权）。**Redis List 是 30 天热缓存，Milvus `petmall_user_facts` 是永久存档**：写入双写，Redis 缓存过期/丢失时从 Milvus 自动回灌重建；删除同步清两边，删 Milvus 失败留墓碑防复活；Milvus/embedding 挂了业务无感（Redis 照常）。读取仍走 Redis 全量（20 条事实全量注入，零漏召回——过敏等关键事实不能靠语义检索碰运气）。
 - 宠物类型/品种/年龄/体重等结构化信息仍走 MySQL 宠物档案（L3），不与 L2 重复。
 - **存储与降级**：L1/L2 都走 `petmall-redis`，key 前缀 `petmall:ai:mem:*`；上层 `memory.py` 函数签名与旧 JSON 版完全一致。Redis 故障时降级为进程内 dict（当前会话照常、重启丢失），不像限流那样直接放行——记忆层放不了行。附一次性迁移脚本 `migrate_memory_to_redis.py`（旧 JSON 留 `.bak` 底）。
 - **刷新不丢历史**：前端 localStorage 的会话 ID 按账号隔离（`ai_session_id_anon` / `ai_session_id_{token前16位}`），未登录→登录不会丢钥匙；后端即使模型调用异常也会落盘已产生的消息（`persist()` 抽成函数，异常路径也保存）。

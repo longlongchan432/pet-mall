@@ -49,6 +49,73 @@ def _k(name):
     return config.MEMORY_KEY_PREFIX + name
 
 
+def _tombstone_key(uid):
+    return _k("tombstone:" + str(uid))
+
+
+def _add_tombstone(uid, texts):
+    """删除事实但 Milvus 删除失败时留墓碑，防止 30 天后回灌把已删事实拉回来。"""
+    r = _redis()
+    if r is None or not texts:
+        return
+    try:
+        pipe = r.pipeline()
+        for t in texts:
+            pipe.sadd(_tombstone_key(uid), t)
+        pipe.expire(_tombstone_key(uid), config.MEMORY_TTL_TOMBSTONE)
+        pipe.execute()
+    except Exception as e:
+        log.debug("写墓碑失败 user=%s: %s", uid, e)
+
+
+def _get_tombstones(uid):
+    r = _redis()
+    if r is None:
+        return set()
+    try:
+        return r.smembers(_tombstone_key(uid)) or set()
+    except Exception:
+        return set()
+
+
+def _remove_tombstone(uid, text):
+    r = _redis()
+    if r is None:
+        return
+    try:
+        r.srem(_tombstone_key(uid), text)
+    except Exception:
+        pass
+
+
+def _rehydrate_facts(uid):
+    """Redis 缓存空时从 Milvus 永久存档回灌，重建 30 天 TTL。返回事实列表。"""
+    if not uid:
+        return []
+    try:
+        import fact_store
+        rows = fact_store.load_all(uid)
+        if not rows:
+            return []
+        tombstones = _get_tombstones(uid)
+        facts = [{"text": r["text"], "created_at": r["created_at"]}
+                 for r in rows if r["text"] not in tombstones][-config.MAX_FACTS:]
+        r = _redis()
+        if r is not None and facts:
+            pipe = r.pipeline()
+            key = _k("facts:" + str(uid))
+            pipe.delete(key)
+            for f in facts:
+                pipe.rpush(key, json.dumps(f, ensure_ascii=False))
+            pipe.expire(key, config.MEMORY_TTL_FACTS)
+            pipe.execute()
+            log.info("长期记忆从 Milvus 回灌 user=%s 条数=%d", uid, len(facts))
+        return facts
+    except Exception as e:
+        log.debug("长期记忆回灌失败 user=%s: %s", uid, e)
+        return []
+
+
 # ---- L1 会话记忆 ----
 
 
@@ -209,7 +276,11 @@ def get_facts(user_id) -> list:
     if r is None:
         return list(_fallback["users"].get(str(user_id), {}).get("facts", []))
     try:
-        return [json.loads(x) for x in r.lrange(_k("facts:" + str(user_id)), 0, -1)]
+        facts = [json.loads(x) for x in r.lrange(_k("facts:" + str(user_id)), 0, -1)]
+        if facts:
+            return facts
+        # Redis 缓存空（首次/过期/丢失）→ 从 Milvus 永久存档回灌
+        return _rehydrate_facts(str(user_id))
     except Exception:
         return []
 
@@ -245,8 +316,20 @@ def add_fact(user_id, text: str) -> dict:
             return {"saved": False, "message": "这条信息之前已经记过了", "total": len(facts)}
 
     fact = {"text": text, "created_at": int(time.time())}
+    # 去重校验时若 Redis 为空但 Milvus 有（回灌刚触发），facts 已是回灌结果，正常判断
     facts.append(fact)
-    facts = facts[-config.MAX_FACTS:]   # 超限丢最旧
+    evicted = []
+    if len(facts) > config.MAX_FACTS:
+        evicted = [f.get("text") for f in facts[:-config.MAX_FACTS]]
+        facts = facts[-config.MAX_FACTS:]   # 超限丢最旧
+        # 同步删除被淘汰 facts 的永久存档，否则 30 天后回灌把它们拉回来
+        if evicted:
+            try:
+                import fact_store
+                fact_store.delete_by_texts(str(user_id), evicted)
+            except Exception as e:
+                log.debug("淘汰事实删除 Milvus 失败 user=%s: %s", user_id, e)
+                _add_tombstone(str(user_id), evicted)
 
     if r is None:
         entry["facts"] = facts
@@ -262,6 +345,15 @@ def add_fact(user_id, text: str) -> dict:
             pipe.execute()
         except Exception as e:
             log.debug("写长期记忆失败 user=%s: %s", user_id, e)
+
+    # 永久存档双写（失败不阻断 Redis 主路径）
+    try:
+        import fact_store
+        if fact_store.insert(str(user_id), text, fact["created_at"]):
+            _remove_tombstone(str(user_id), text)   # 重新添加相同事实 → 移出墓碑
+    except Exception as e:
+        log.debug("事实写入 Milvus 失败 user=%s: %s", user_id, e)
+
     return {"saved": True, "message": "已记住", "total": len(facts)}
 
 
@@ -282,6 +374,15 @@ def forget_facts(user_id, keyword: str = "", clear_all: bool = False) -> dict:
         removed = len(facts) - len(kept)
         if not removed:
             return {"removed": 0, "message": f"没有找到包含“{keyword}”的记忆"}
+    removed_texts = [f.get("text") for f in facts if f not in kept] if not clear_all else [f.get("text") for f in facts]
+    # 同步删 Milvus 永久存档；失败则留墓碑防回灌复活
+    try:
+        import fact_store
+        if not fact_store.delete_by_texts(str(user_id), removed_texts):
+            _add_tombstone(str(user_id), removed_texts)
+    except Exception as e:
+        log.debug("删 Milvus 事实失败 user=%s: %s", user_id, e)
+        _add_tombstone(str(user_id), removed_texts)
     r = _redis()
     if r is None:
         if clear_all:
@@ -305,13 +406,22 @@ def clear_user(user_id) -> dict:
     """清空某用户长期记忆（REST 用）。"""
     if not user_id:
         return {"removed": 0}
-    removed = len(get_facts(user_id))
+    all_facts = get_facts(user_id)
+    removed = len(all_facts)
+    try:
+        import fact_store
+        if not fact_store.delete_by_texts(str(user_id), []):  # 空列表 = 删该用户全部
+            _add_tombstone(str(user_id), [f.get("text") for f in all_facts])
+    except Exception as e:
+        log.debug("清空 Milvus 事实失败 user=%s: %s", user_id, e)
+        _add_tombstone(str(user_id), [f.get("text") for f in all_facts])
     r = _redis()
     if r is None:
         _fallback["users"].pop(str(user_id), None)
     else:
         try:
             r.delete(_k("facts:" + str(user_id)))
+            r.delete(_tombstone_key(user_id))   # 全清时墓碑也清掉
         except Exception:
             pass
     return {"removed": removed}
@@ -348,3 +458,8 @@ def _reset_for_test(clear_keys=False):
         except Exception:
             pass
     _client = None
+    try:
+        import fact_store
+        fact_store._reset_for_test()
+    except Exception:
+        pass

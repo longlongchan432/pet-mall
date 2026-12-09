@@ -162,6 +162,57 @@ def test_tool_calling_loop():
     print("PASS: 工具调用循环（ReAct）正常，工具事件带状态，回答按增量真流式下发")
 
 
+def test_fact_store_dual_write_and_rehydrate():
+    """L2 双写/回灌/墓碑：用内存 mock 替代真实 Milvus，绝不碰真实 collection。"""
+    import fact_store
+    temp_prefix = config.MEMORY_KEY_PREFIX + "factstore:"
+    old_prefix = config.MEMORY_KEY_PREFIX
+    old_disabled = fact_store._disabled
+    store = {}   # uid -> [(text, created_at)]
+
+    def fake_insert(uid, text, created_at=None):
+        store.setdefault(str(uid), []).append((text, int(created_at or 0)))
+        return True
+
+    def fake_delete(uid, texts):
+        cur = store.get(str(uid), [])
+        store[str(uid)] = [x for x in cur if (texts and x[0] not in texts)] if texts else []
+        return True
+
+    def fake_load(uid):
+        return [{"text": t, "created_at": c} for t, c in store.get(str(uid), [])]
+
+    fact_store._disabled = True
+    fact_store.insert, fact_store.delete_by_texts, fact_store.load_all = fake_insert, fake_delete, fake_load
+    config.MEMORY_KEY_PREFIX = temp_prefix
+    memory._reset_for_test(clear_keys=False)
+    try:
+        r = memory.add_fact("501", "测试：对鸡肉过敏")
+        assert r["saved"], f"add_fact 失败: {r}"
+        assert "501" in store and len(store["501"]) == 1, "Milvus 双写未生效"
+        print("PASS: 长期记忆双写 Redis + Milvus(mock)")
+
+        # 删 Redis 缓存 → get_facts 从 Milvus 回灌
+        r = memory._redis()
+        r.delete(memory._k("facts:501"))
+        facts = memory.get_facts("501")
+        assert any("鸡肉过敏" in f["text"] for f in facts), f"回灌失败: {facts}"
+        assert r.exists(memory._k("facts:501")), "回灌后 Redis 缓存未重建"
+        print("PASS: Redis 缓存丢失后从 Milvus 回灌并重建")
+
+        # 删除 → Redis 和 Milvus 都删
+        memory.forget_facts("501", keyword="鸡肉过敏")
+        assert store.get("501") == [], f"Milvus 删除失败: {store}"
+        assert memory.get_facts("501") == [], "Redis 删除失败"
+        print("PASS: 删除同步 Redis + Milvus")
+    finally:
+        config.MEMORY_KEY_PREFIX = old_prefix
+        fact_store._disabled = old_disabled
+        import importlib
+        importlib.reload(fact_store)   # 恢复真实函数
+        memory._reset_for_test(clear_keys=False)
+
+
 def test_tool_schemas_valid():
     # recommend_products / save_memory / forget_memory 由 agent 编排层本地执行（不走 HTTP）
     LOCAL_TOOLS = {"recommend_products", "save_memory", "forget_memory", "create_order_draft", "rag_search"}
@@ -211,13 +262,15 @@ def test_cart_pet_tools_schemas():
 
 
 _temp_counter = [0]
+import time as _time
+_run_id = str(int(_time.time()))   # 每次进程启动唯一，避免跨次运行残留
 
 
 def _use_temp_memory():
     """记忆测试用唯一隔离前缀，避免测试间串数据、更避免污染真实数据。"""
     original = config.MEMORY_KEY_PREFIX
     _temp_counter[0] += 1
-    temp_prefix = original + f"test{_temp_counter[0]}:"
+    temp_prefix = original + f"test{_run_id}_{_temp_counter[0]}:"
     config.MEMORY_KEY_PREFIX = temp_prefix
     memory._reset_for_test(clear_keys=False)  # 唯一前缀天然干净，无需删任何 key
     return (original, temp_prefix)
@@ -488,6 +541,9 @@ def test_rag_degrade():
 
 
 if __name__ == "__main__":
+    # 自测绝不写真实 Milvus 事实集合：禁用永久存档，只测 Redis 热路径
+    import fact_store
+    fact_store._disabled = True
     test_tool_schemas_valid()
     test_compact_product()
     test_tool_calling_loop()
@@ -497,6 +553,7 @@ if __name__ == "__main__":
     test_memory_dedupe_and_cap()
     test_memory_forget()
     test_memory_injection_and_local_tools()
+    test_fact_store_dual_write_and_rehydrate()
     test_session_title()
     test_session_ownership()
     test_rate_limit_logic()

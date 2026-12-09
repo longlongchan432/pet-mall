@@ -38,8 +38,12 @@ REDIS_PREFIX = os.environ.get("REDIS_PREFIX", "petmall:ai:")
 
 # 记忆层 Redis 存储的 TTL（docs/ai-memory-v1.md §11）
 MEMORY_TTL_SESSION = int(os.environ.get("MEMORY_TTL_SESSION", 7 * 24 * 3600))   # 会话 7 天，对话时续期
-MEMORY_TTL_FACTS = int(os.environ.get("MEMORY_TTL_FACTS", 30 * 24 * 3600))      # 长期记忆 30 天
+# 注意：MEMORY_TTL_FACTS 从 2026-12-09 起是"Redis 缓存 TTL"，不是数据寿命。
+# 永久数据落 Milvus（petmall_user_facts），缓存过期后从 Milvus 回灌重建。
+MEMORY_TTL_FACTS = int(os.environ.get("MEMORY_TTL_FACTS", 30 * 24 * 3600))
+MEMORY_TTL_TOMBSTONE = int(os.environ.get("MEMORY_TTL_TOMBSTONE", 60 * 24 * 3600))  # 墓碑 60 天（>缓存 30 天）
 MEMORY_KEY_PREFIX = REDIS_PREFIX + "mem:"
+MEMORY_FACTS_COLLECTION = os.environ.get("MEMORY_FACTS_COLLECTION", "petmall_user_facts")
 
 # RAG（docs/rag-v1.md）：硅基流动免费 embedding + Milvus 向量检索
 # 用 OpenAI 兼容接口，原 DashScope 因免费额度耗尽弃用（bge-m3 免费且同为 1024 维）
