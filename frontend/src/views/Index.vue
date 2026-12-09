@@ -114,17 +114,10 @@
             <span class="sort-total">共 {{ total }} 件</span>
           </div>
 
-          <!-- 商品列表 -->
+          <!-- 商品列表：CSS Grid 保证每行严格对齐，不受卡片高度影响 -->
           <div class="product-list">
-            <el-row :gutter="20">
-              <el-col
-                v-for="product in products"
-                :key="product.id"
-                :xs="12"
-                :sm="8"
-                :md="6"
-                :lg="6"
-              >
+            <div class="product-grid">
+              <div v-for="product in products" :key="product.id" class="product-grid-item">
                 <div class="product-card" @click="goToDetail(product.id)">
                   <div class="product-image">
                     <img :src="getImageUrl(product.image)" :alt="product.name" loading="lazy" @error="handleImageError">
@@ -139,8 +132,8 @@
                     <p class="product-shop">{{ product.merchantName || '宠旅驿站' }}</p>
                   </div>
                 </div>
-              </el-col>
-            </el-row>
+              </div>
+            </div>
           </div>
 
           <!-- 分页 -->
@@ -590,6 +583,18 @@ export default {
 .product-list {
   margin: 20px 0;
 }
+/* CSS Grid：每行固定 4 列，卡片高度不同也不会错位空缺 */
+.product-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+  align-items: stretch;
+}
+@media (max-width: 1200px) { .product-grid { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 900px)  { .product-grid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 600px)  { .product-grid { grid-template-columns: 1fr; } }
+.product-grid-item { min-width: 0; }
+.product-grid-item .product-card { height: 100%; margin-bottom: 0; }
 
 .product-card {
   background: #fff;
