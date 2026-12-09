@@ -294,7 +294,7 @@ cd /opt/pet-mall && docker compose up -d --build
 
 **图片存储**：新图上传阿里云 OSS（`java-aichenshilin` / `oss-cn-beijing`），后端返回完整 URL；历史 67 张图仍在共享目录 `/srv/petmall/upload`，由两个前端 nginx 直出——新老共存，前端 `getImageUrl()` 按 `startsWith('http')` 自动分流，零改动。要回滚到本地目录只需把 `FILE_STORAGE_TYPE` 改回 `local`。AK/SK 从宿主机 `.env` 注入，不入库。cpolar 已开机自启，`CpolarNotifyUpdater` 每 30 秒读日志自动更新 `notify_url`；还有定时查单兜底（30 秒）。
 
-完整步骤、验收清单、实际踩坑与 25 条排障见 `docs/docker-deploy-ubuntu-v1.md`（本地文档，不入库）。
+完整步骤、验收清单、实际踩坑与 25 条排障见 `docs/docker-deploy-ubuntu-v1.md`。
 
 ## 种子账号（示例，仅本地演示用）
 
@@ -443,7 +443,7 @@ AI 服务采用三重防编造机制：
 | + 快速拒绝 | 481.6 | **1.878s** | 2.633s | 不合规请求只读 Redis 直接返回 |
 | + Tomcat 400 线程 | 522~537 | 1.0~2.2s（波动） | 1.9~2.1s | P50 稳定 0.42s，QPS +10% |
 
-数据归档在 `jmx/result-2000-*.txt`；设计、压测门禁与技术决策 QA 见 `docs/seckill-design-v1.md`（本地文档，不入库）。
+数据归档在 `jmx/result-2000-*.txt`；设计、压测门禁与技术决策 QA 见 `docs/seckill-design-v1.md`。
 
 ### 消息队列：Redis Stream 异步下单（不是简单发消息）
 
@@ -503,10 +503,20 @@ AI 服务采用三重防编造机制：
 │   └── 启动六个petmall前缀的容器.txt
 ├── sql/
 │   └── pet_mall.sql      # 建表 + 种子数据（含秒杀与支付异常表）
+├── docs/                 # 设计与排障文档（26 篇，设计过程完整可追溯）
+│   ├── seckill-design-v1.md              # 秒杀架构设计 + 压测门禁 + 技术决策 QA
+│   ├── docker-deploy-ubuntu-v1.md        # 容器化部署与排障（25 条坑）
+│   ├── unionpay-v1.md                    # 银联支付接入与真实付款验证
+│   ├── list-pagination-cache-v1.md       # SQL分页 + Redis缓存 + 锁防击穿
+│   ├── longterm-memory-milvus-v1.md      # 长期记忆 Redis热缓存 + Milvus永久存档
+│   ├── visual-product-match-v1.md        # 以图找同款
+│   ├── logistics-v1.md                   # 模拟物流系统
+│   ├── known-issues-v1.md / TODO.md      # 已修复问题与待办
+│   └── perf/                             # 秒杀四轮压测报告（P1/P2/P3/端到端）
 └── README.md
 ```
 
-> 注：设计/排障文档（`docs/*.md`，如秒杀设计、部署 25 条坑、AI 视觉方案等）本地留存，**不入库**（`.gitignore` 排除）；正文引用处已逐条标注。
+> 设计文档全部入库——**做了什么看代码，为什么这么做看 `docs/`**。正文引用处可直接点开。
 
 ## AI 导购工具清单
 
@@ -554,7 +564,7 @@ AI 服务采用三重防编造机制：
   - 这是最干净的对照：同一需求、同一对话，关键词两次落空、RAG 直接命中——**商品名里没有的词，描述里有**。
 - **实测效果 · 更模糊的需求**：用户问"**有没有能让宠物很舒服的商品？**"——连品类都没有，Agent 仍优先 `rag_search` 召回 8 条，定稿 4 款并逐只结合档案（含虾过敏、体重、尺寸）。**能搜到用户说不出口的东西**；
 - **知识库自动更新**：服务启动 3 秒后 + 每 6 小时后台重建（实测 21.5 秒/次）；用**蓝绿集合**切换——先写带时间戳的新集合，完成后原子切内存指针再删旧集合，**刷新期间用户提问零空窗**。新商品/评价最多延迟 6 小时入库，虚拟机挂掉重启也能自愈；
-- 手动重建脚本 `ai-service/build_rag_index.py` 仍可用（幂等）；设计细节见 `docs/rag-v1.md`（本地文档，不入库）。
+- 手动重建脚本 `ai-service/build_rag_index.py` 仍可用（幂等）；设计细节见 `docs/rag-v1.md`。
 
 真实对话截图（左：关键词两次 0 件 vs RAG 命中；右：模糊需求也能召回）：
 
@@ -575,7 +585,7 @@ AI 服务采用三重防编造机制：
 
 ### AI 导购记忆
 
-AI 导购带两层持久记忆（设计文档：`docs/ai-memory-v1.md`，本地不入库）：
+AI 导购带两层持久记忆（设计文档：`docs/ai-memory-v1.md`）：
 
 - **L1 会话记忆**：多轮对话存 Redis Hash（TTL 7 天，对话时续期），重启服务或刷新页面后上下文不丢；`GET /api/chat/history` 供前端回放（已过滤内部附注）。会话索引用 ZSet，超 200 个时 LRU 淘汰最旧。
 - **L2 用户长期记忆**：模型主动调用 `save_memory` 记录跨会话事实（宠物名、过敏、品牌偏好等），每轮自动注入；每用户上限 20 条，支持去重、关键词删除和一键清空（`GET /api/memory/list`、`DELETE /api/memory/clear`，Bearer 商城 token 鉴权）。**Redis List 是 30 天热缓存，Milvus `petmall_user_facts` 是永久存档**：写入双写，Redis 缓存过期/丢失时从 Milvus 自动回灌重建；删除同步清两边，删 Milvus 失败留墓碑防复活；Milvus/embedding 挂了业务无感（Redis 照常）。读取仍走 Redis 全量（20 条事实全量注入，零漏召回——过敏等关键事实不能靠语义检索碰运气）。
