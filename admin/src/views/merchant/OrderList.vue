@@ -50,12 +50,15 @@
       <el-dialog title="发货" :visible.sync="shipDialogVisible">
         <el-form :model="shipForm" label-width="100px">
           <el-form-item label="物流公司">
-            <el-select v-model="shipForm.logisticsCompany" placeholder="请选择物流公司" style="width:100%">
+            <el-select v-model="shipForm.logisticsCompany" placeholder="请选择物流公司" style="width:100%" @change="suggestNo">
               <el-option v-for="c in companies" :key="c.code" :label="c.name" :value="c.code"/>
             </el-select>
           </el-form-item>
           <el-form-item label="物流单号">
-            <el-input v-model="shipForm.logisticsNo" :placeholder="trackingNoHint"></el-input>
+            <el-input v-model="shipForm.logisticsNo" :placeholder="trackingNoHint">
+              <el-button slot="append" icon="el-icon-refresh" :loading="suggesting" @click="suggestNo">换一个</el-button>
+            </el-input>
+            <div class="track-tip">系统已自动生成可用单号，也可改成真实快递单号</div>
           </el-form-item>
           <el-form-item v-if="!validTrackingNo" label-width="100px">
             <span class="track-tip">{{ trackingNoHint }}（当前填的 {{ shipForm.logisticsNo || '为空' }} 不符合）</span>
@@ -85,14 +88,15 @@ export default {
         logisticsNo: '',
         logisticsCompany: 'SF'
       },
-      companies: []
+      companies: [],
+      suggesting: false
     }
   },
   computed: {
     validTrackingNo() {
       const no = this.shipForm.logisticsNo || ''
       const rules = {
-        SF: /^\d{12}|SF\d{10,15}$/, ZTO: /^\d{12,15}$/, YTO: /^\d{12,15}$/,
+        SF: /^\d{12,15}$|SF\d{10,15}$/, ZTO: /^\d{12,15}$/, YTO: /^\d{12,15}$/,
         YD: /^\d{12,15}$/, JD: /^\d{12,15}$/, EMS: /^[A-Z]{2}\d{9}CN$/, POST: /^\d{13}$/
       }
       return !no || rules[this.shipForm.logisticsCompany]?.test(no) !== false
@@ -146,7 +150,18 @@ export default {
     },
     showShipDialog(order) {
       this.shipForm.orderId = order.id
+      this.shipForm.logisticsNo = ''
       this.shipDialogVisible = true
+      this.suggestNo()   // 打开弹窗即生成可用单号
+    },
+    async suggestNo() {
+      if (!this.shipForm.logisticsCompany) return
+      this.suggesting = true
+      try {
+        const res = await api.get('/order/logistics/suggest-no', { params: { company: this.shipForm.logisticsCompany } })
+        if (res.code === 200) this.shipForm.logisticsNo = res.data
+      } catch (e) { /* 生成失败仍可手填 */ }
+      finally { this.suggesting = false }
     },
     async loadCompanies() {
       try {

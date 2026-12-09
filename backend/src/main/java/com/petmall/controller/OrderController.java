@@ -230,6 +230,16 @@ public class OrderController {
         return Result.success(logisticsServiceImpl.companies());
     }
 
+    /** 按公司规则生成一个未被占用的测试运单号（发货弹窗预填用）。 */
+    @GetMapping("/logistics/suggest-no")
+    public Result<String> suggestTrackingNo(@RequestParam String company) {
+        try {
+            return Result.success(logisticsService.generateTrackingNo(company));
+        } catch (IllegalArgumentException e) {
+            return Result.error(400, e.getMessage());
+        }
+    }
+
     private Map<String, Object> trackNode(String time, String description) {
         Map<String, Object> node = new LinkedHashMap<>();
         node.put("time", time);

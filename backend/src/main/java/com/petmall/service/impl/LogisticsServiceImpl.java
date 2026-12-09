@@ -11,6 +11,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
@@ -22,7 +23,7 @@ public class LogisticsServiceImpl implements LogisticsService {
     /** 物流公司：code → 名称 + 单号正则。 */
     private static final Map<String, String[]> COMPANIES = new LinkedHashMap<>();
     static {
-        COMPANIES.put("SF",   new String[]{"顺丰速运", "\\d{12}|SF\\d{10,15}"});
+        COMPANIES.put("SF",   new String[]{"顺丰速运", "\\d{12,15}|SF\\d{10,15}"});
         COMPANIES.put("ZTO",  new String[]{"中通快递", "\\d{12,15}"});
         COMPANIES.put("YTO",  new String[]{"圆通速递", "\\d{12,15}"});
         COMPANIES.put("YD",   new String[]{"韵达快递", "\\d{12,15}"});
@@ -51,6 +52,42 @@ public class LogisticsServiceImpl implements LogisticsService {
     @Override
     public boolean isTrackingNoUsed(String trackingNo) {
         return trackingNo != null && mapper.countByTrackingNo(trackingNo) > 0;
+    }
+
+    @Override
+    public String generateTrackingNo(String companyCode) {
+        if (companyCode == null || !COMPANIES.containsKey(companyCode)) {
+            throw new IllegalArgumentException("请选择有效的物流公司");
+        }
+        SecureRandom rnd = new SecureRandom();
+        for (int attempt = 0; attempt < 5; attempt++) {
+            String no;
+            switch (companyCode) {
+                case "EMS": {
+                    StringBuilder sb = new StringBuilder();
+                    sb.append((char) ('A' + rnd.nextInt(26))).append((char) ('A' + rnd.nextInt(26)));
+                    for (int i = 0; i < 9; i++) sb.append(rnd.nextInt(10));
+                    no = sb.append("CN").toString();
+                    break;
+                }
+                case "POST": {
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < 13; i++) sb.append(rnd.nextInt(10));
+                    no = sb.toString();
+                    break;
+                }
+                default: {
+                    // 12~15 位数字：时间戳后 8 位 + 4~7 位随机，保证同一毫秒多次生成也不同
+                    StringBuilder sb = new StringBuilder(String.format("%08d",
+                            System.currentTimeMillis() % 100000000L));
+                    int extra = 4 + rnd.nextInt(4);
+                    for (int i = 0; i < extra; i++) sb.append(rnd.nextInt(10));
+                    no = sb.toString();
+                }
+            }
+            if (!isTrackingNoUsed(no)) return no;
+        }
+        throw new IllegalStateException("生成运单号失败（连续 5 次冲突），请稍后重试");
     }
 
     /** 供前端下拉：[[{code,name}]]。 */

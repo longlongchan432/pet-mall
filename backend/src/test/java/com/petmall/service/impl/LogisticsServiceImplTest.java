@@ -80,6 +80,26 @@ class LogisticsServiceImplTest {
     }
 
     @Test
+    void generateTrackingNo_matchesCompanyRule() {
+        when(mapper.countByTrackingNo(anyString())).thenReturn(0);
+        String sf = service.generateTrackingNo("SF");
+        assertTrue(sf.matches("\\d{12,15}|SF\\d{10,15}"), "顺丰单号格式: " + sf);
+        String ems = service.generateTrackingNo("EMS");
+        assertTrue(ems.matches("[A-Z]{2}\\d{9}CN"), "EMS单号格式: " + ems);
+        String post = service.generateTrackingNo("POST");
+        assertTrue(post.matches("\\d{13}"), "邮政单号格式: " + post);
+    }
+
+    @Test
+    void generateTrackingNo_avoidsUsed() {
+        // 第一次生成撞库，第二次可用
+        when(mapper.countByTrackingNo(anyString())).thenReturn(1, 0);
+        String no = service.generateTrackingNo("ZTO");
+        assertTrue(no.matches("\\d{12,15}"));
+        verify(mapper, times(2)).countByTrackingNo(anyString());
+    }
+
+    @Test
     void companies_containsSeven() {
         assertEquals(7, service.companies().size(), "应有7家物流公司");
     }

@@ -11,6 +11,9 @@ public interface LogisticsService {
     /** 单号是否已被占用（在改订单状态之前调用，避免状态改了却建单失败）。 */
     boolean isTrackingNoUsed(String trackingNo);
 
+    /** 按物流公司规则生成一个未被占用的测试运单号（系统保证唯一，避免用户手填撞库）。 */
+    String generateTrackingNo(String companyCode);
+
     /** 发货：建运单 + 生成 5 条轨迹节点（status=0 待发生）。 */
     void createRecord(Long orderId, String companyCode, String trackingNo);
 
