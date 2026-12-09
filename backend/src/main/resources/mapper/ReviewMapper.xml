@@ -31,6 +31,20 @@
         ORDER BY r.create_time DESC
     </select>
 
+    <!-- 商品详情页：已通过评价分页（按时间倒序） -->
+    <select id="selectApprovedByProductId" resultMap="BaseResultMap">
+        SELECT r.*, u.username as user_name
+        FROM review r
+        LEFT JOIN user u ON r.user_id = u.id
+        WHERE r.product_id = #{productId} AND r.status = 1
+        ORDER BY r.create_time DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="countApprovedByProductId" resultType="int">
+        SELECT COUNT(*) FROM review WHERE product_id = #{productId} AND status = 1
+    </select>
+
     <select id="selectByOrderId" resultMap="BaseResultMap">
         SELECT r.*, u.username as user_name
         FROM review r

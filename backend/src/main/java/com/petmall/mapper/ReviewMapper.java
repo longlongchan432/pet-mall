@@ -7,6 +7,14 @@ import org.apache.ibatis.annotations.Param;
 public interface ReviewMapper {
     Review selectById(Long id);
     List<Review> selectByProductId(Long productId);
+
+    /** 商品详情页分页查评价（只查审核通过），前端分页用。 */
+    List<Review> selectApprovedByProductId(@Param("productId") Long productId,
+                                           @Param("offset") Integer offset,
+                                           @Param("pageSize") Integer pageSize);
+
+    /** 已通过评价总数（商品详情页分页用）。 */
+    int countApprovedByProductId(@Param("productId") Long productId);
     List<Review> selectByOrderId(Long orderId);
     List<Review> selectByUserId(Long userId);
     int insert(Review review);

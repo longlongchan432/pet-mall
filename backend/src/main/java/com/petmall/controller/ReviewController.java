@@ -38,6 +38,22 @@ public class ReviewController {
         return Result.success(reviews);
     }
 
+    /** 商品详情页分页评价：只返回已审核通过的，{list,total}。 */
+    @GetMapping("/product/{productId}/page")
+    public Result<Map<String, Object>> getProductReviewsPage(
+            @PathVariable Long productId,
+            @RequestParam(defaultValue = "1") Integer page,
+            @RequestParam(defaultValue = "5") Integer size) {
+        int p = page == null || page < 1 ? 1 : page;
+        int s = size == null || size < 1 ? 5 : Math.min(size, 20);   // 上限 20，防一次拉爆
+        int total = reviewMapper.countApprovedByProductId(productId);
+        List<Review> list = reviewMapper.selectApprovedByProductId(productId, (p - 1) * s, s);
+        Map<String, Object> data = new HashMap<>();
+        data.put("list", list);
+        data.put("total", total);
+        return Result.success(data);
+    }
+
     @GetMapping("/my-list")
     public Result<List<Review>> getMyReviews(HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");

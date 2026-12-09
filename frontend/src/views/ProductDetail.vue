@@ -81,6 +81,16 @@
                   <p class="review-content">{{ r.content || '该用户未填写评价内容' }}</p>
                 </div>
               </div>
+              <div v-if="reviewTotal > reviewSize" class="review-pagination">
+                <el-pagination
+                  background
+                  layout="prev, pager, next"
+                  :current-page="reviewPage"
+                  :page-size="reviewSize"
+                  :total="reviewTotal"
+                  @current-change="handleReviewPage"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -99,6 +109,9 @@ export default {
       product: null,
       quantity: 1,
       reviews: [],
+      reviewPage: 1,
+      reviewSize: 5,
+      reviewTotal: 0,
       summary: { total: 0, avgRating: 0, distribution: {} },
       seckill: null,          // 当前商品的秒杀活动
       seckilling: false,
@@ -121,6 +134,8 @@ export default {
       if (!id || id === oldId) return
       this.quantity = 1
       this.reviews = []
+      this.reviewPage = 1
+      this.reviewTotal = 0
       this.summary = { total: 0, avgRating: 0, distribution: {} }
       this.seckill = null
       if (this.countdownTimer) { clearInterval(this.countdownTimer); this.countdownTimer = null }
@@ -162,11 +177,21 @@ export default {
     async loadReviews() {
       if (!this.product || !this.product.id) return
       try {
-        const res = await api.get(`/review/product/${this.product.id}`)
-        if (res.code === 200) this.reviews = res.data || []
+        const res = await api.get(`/review/product/${this.product.id}/page`, {
+          params: { page: this.reviewPage, size: this.reviewSize }
+        })
+        if (res.code === 200 && res.data) {
+          this.reviews = res.data.list || []
+          this.reviewTotal = res.data.total || 0
+        }
       } catch (e) {
         this.reviews = []
+        this.reviewTotal = 0
       }
+    },
+    handleReviewPage(page) {
+      this.reviewPage = page
+      this.loadReviews()
     },
     async loadSummary() {
       if (!this.product || !this.product.id) return
@@ -560,6 +585,11 @@ export default {
   line-height: 1.6;
   margin: 0;
   font-size: 14px;
+}
+.review-pagination {
+  display: flex;
+  justify-content: center;
+  margin-top: 20px;
 }
 </style>
 
