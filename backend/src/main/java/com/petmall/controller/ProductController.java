@@ -35,7 +35,7 @@ public class ProductController {
         query.setMinPrice(minPrice);
         query.setMaxPrice(maxPrice);
         applyPage(query, page, size);
-        return Result.success(productService.getProductPage(query));
+        return Result.success(productService.getCachedPublicPage(query, "list"));
     }
 
     @GetMapping("/public/search")
@@ -51,7 +51,7 @@ public class ProductController {
         query.setMinPrice(minPrice);
         query.setMaxPrice(maxPrice);
         applyPage(query, page, size);
-        return Result.success(productService.searchProductPage(query));
+        return Result.success(productService.getCachedPublicPage(query, "search"));
     }
 
     /** 页码与页大小收敛：size 上限 60，避免一次性把整库拉出来。 */

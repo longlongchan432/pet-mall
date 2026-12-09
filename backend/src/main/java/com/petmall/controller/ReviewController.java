@@ -1,5 +1,7 @@
 package com.petmall.controller;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.petmall.common.CacheListHelper;
 import com.petmall.common.Result;
 import com.petmall.entity.Order;
 import com.petmall.entity.OrderItem;
@@ -22,6 +24,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/review")
 public class ReviewController {
+    @Autowired private CacheListHelper cacheListHelper;
     @Autowired
     private ReviewMapper reviewMapper;
     @Autowired
@@ -46,11 +49,18 @@ public class ReviewController {
             @RequestParam(defaultValue = "5") Integer size) {
         int p = page == null || page < 1 ? 1 : page;
         int s = size == null || size < 1 ? 5 : Math.min(size, 20);   // 上限 20，防一次拉爆
-        int total = reviewMapper.countApprovedByProductId(productId);
-        List<Review> list = reviewMapper.selectApprovedByProductId(productId, (p - 1) * s, s);
-        Map<String, Object> data = new HashMap<>();
-        data.put("list", list);
-        data.put("total", total);
+        Map<String, Object> filters = new HashMap<>();
+        filters.put("productId", productId);
+        filters.put("page", p); filters.put("size", s);
+        Map<String, Object> data = cacheListHelper.get("review", filters,
+                new TypeReference<Map<String, Object>>() {},
+                () -> {
+                    int total = reviewMapper.countApprovedByProductId(productId);
+                    List<Review> list = reviewMapper.selectApprovedByProductId(productId, (p - 1) * s, s);
+                    Map<String, Object> result = new HashMap<>();
+                    result.put("list", list); result.put("total", total);
+                    return result;
+                });
         return Result.success(data);
     }
 
@@ -115,6 +125,8 @@ public class ReviewController {
 
         try {
             if (reviewMapper.insert(review) > 0) {
+                cacheListHelper.invalidate("review");
+                cacheListHelper.invalidate("product");
                 if (audit.getDecision() == ReviewAuditService.Decision.REJECT) {
                     return Result.error(400, message);   // 拒绝：业务错误码
                 }
@@ -199,6 +211,8 @@ public class ReviewController {
             return Result.error(403, "无权限操作");
         }
         if (reviewMapper.updateStatus(id, 1) > 0) {
+            cacheListHelper.invalidate("review");   // 评价列表缓存失效
+            cacheListHelper.invalidate("product");  // 商品卡片评价数变了
             return Result.success("评价审核通过");
         }
         return Result.error("审核失败");
@@ -218,6 +232,8 @@ public class ReviewController {
             return Result.error(403, "无权限操作");
         }
         if (reviewMapper.updateStatus(id, 2) > 0) {
+            cacheListHelper.invalidate("review");
+            cacheListHelper.invalidate("product");
             return Result.success("评价已拒绝");
         }
         return Result.error("操作失败，评价不存在");

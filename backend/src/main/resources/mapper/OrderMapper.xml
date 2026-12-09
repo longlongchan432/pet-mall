@@ -59,6 +59,23 @@
         ORDER BY o.create_time DESC
     </select>
 
+    <!-- 用户端订单分页 -->
+    <select id="selectUserPage" resultMap="BaseResultMap">
+        SELECT o.*, u.username as user_name, m.username as merchant_name
+        FROM `order` o
+        LEFT JOIN user u ON o.user_id = u.id
+        LEFT JOIN user m ON o.merchant_id = m.id
+        WHERE o.user_id = #{userId}
+        <if test="status != null">AND o.status = #{status}</if>
+        ORDER BY o.create_time DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="countUserPage" resultType="int">
+        SELECT COUNT(*) FROM `order` WHERE user_id = #{userId}
+        <if test="status != null">AND status = #{status}</if>
+    </select>
+
     <select id="selectByMerchantId" resultMap="BaseResultMap">
         SELECT o.*, u.username as user_name, m.username as merchant_name
         FROM `order` o

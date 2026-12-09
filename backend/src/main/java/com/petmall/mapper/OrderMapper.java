@@ -11,6 +11,11 @@ public interface OrderMapper {
     Order selectById(Long id);
     Order selectByOrderNo(String orderNo);
     List<Order> selectByUserId(Long userId);
+
+    /** 用户端订单分页（SQL LIMIT + COUNT）。 */
+    List<Order> selectUserPage(@Param("userId") Long userId, @Param("status") Integer status,
+                               @Param("offset") Integer offset, @Param("pageSize") Integer pageSize);
+    int countUserPage(@Param("userId") Long userId, @Param("status") Integer status);
     /** 秒杀消费者幂等：该用户该活动是否已有订单（DuplicateKeyException 时查已有单号）。 */
     Order selectByUserAndActivity(@Param("userId") Long userId, @Param("activityId") Long activityId);
     /** P3 对账：活动已下单数。 */

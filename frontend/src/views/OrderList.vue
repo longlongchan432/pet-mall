@@ -13,7 +13,19 @@
             <el-tab-pane label="退款中" name="5"></el-tab-pane>
             <el-tab-pane label="已退款" name="6"></el-tab-pane>
           </el-tabs>
-          <div v-if="orders.length === 0" class="empty">
+        <div class="pagination-wrapper" v-if="totalCount > pageSize">
+        <el-pagination
+          background
+          @size-change="handleSizeChange"
+          @current-change="handleCurrentChange"
+          :current-page="pageNum"
+          :page-sizes="[10, 20, 50]"
+          :page-size="pageSize"
+          layout="total, sizes, prev, pager, next, jumper"
+          :total="totalCount"
+        />
+      </div>
+        <div v-if="orders.length === 0" class="empty">
             <el-empty description="暂无订单"></el-empty>
           </div>
           <div v-else>
@@ -162,6 +174,9 @@ export default {
     return {
       orders: [],
       activeTab: 'all',
+      pageNum: 1,
+      pageSize: 10,
+      totalCount: 0,
       reviewDialogVisible: false,
       reviewForm: {
         orderId: null,
@@ -423,32 +438,37 @@ export default {
     },
     async loadOrders() {
       try {
-        const res = await api.get('/order/list')
+        const params = { page: this.pageNum, size: this.pageSize }
+        if (this.activeTab !== 'all') params.status = parseInt(this.activeTab)
+        const res = await api.get('/order/list', { params })
         if (res.code === 200) {
-          this.orders = res.data
-          // 银联后台通知可能丢失：页面加载时对待支付订单静默查单，
-          // 查到已付款就刷新状态（后端 /pay/status 会按 payment_method 选银联查单）
+          this.orders = res.data.list || []
+          this.totalCount = res.data.total || 0
+          // 银联后台通知可能丢失：首屏对待支付订单静默查单，查到已付款就刷新列表
           const pending = this.orders.filter(o => o.status === 0)
           if (pending.length) {
             const results = await Promise.all(pending.map(o =>
               api.get(`/pay/status/${o.orderNo}`).then(r => r.code === 200 && r.data && r.data.paid).catch(() => false)
             ))
             if (results.some(Boolean)) {
-              const fresh = await api.get('/order/list')
-              if (fresh.code === 200) this.orders = fresh.data
+              const fresh = await api.get('/order/list', { params })
+              if (fresh.code === 200) {
+                this.orders = fresh.data.list || []
+                this.totalCount = fresh.data.total || 0
+              }
               this.$message.success('检测到一笔订单已支付成功')
             }
-          }
-          if (this.activeTab !== 'all') {
-            this.orders = this.orders.filter(o => o.status === parseInt(this.activeTab))
           }
         }
       } catch (e) {
         this.$message.error('加载订单失败')
       }
     },
+    handleSizeChange(size) { this.pageSize = size; this.pageNum = 1; this.loadOrders() },
+    handleCurrentChange(page) { this.pageNum = page; this.loadOrders() },
     handleTabClick(tab) {
       this.activeTab = tab.name
+      this.pageNum = 1
       this.loadOrders()
     },
     getStatusText(status) {

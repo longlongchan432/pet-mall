@@ -10,6 +10,9 @@ public interface OrderService {
     Order getOrderById(Long id);
     Order getOrderByOrderNo(String orderNo);
     List<Order> getUserOrders(Long userId);
+
+    /** 用户端订单分页（SQL分页 + Redis缓存）。 */
+    java.util.Map<String, Object> getUserOrderPage(Long userId, Integer status, int pageNum, int pageSize);
     List<Order> getMerchantOrders(Long merchantId);
     List<Order> getAllOrders(Integer status);
 

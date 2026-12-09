@@ -45,6 +45,25 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    public PageResult<Product> getCachedPublicPage(ProductQuery query, String scope) {
+        Map<String, Object> filters = new HashMap<>();
+        filters.put("keyword", query.getKeyword());
+        filters.put("name", query.getName());
+        filters.put("categoryId", query.getCategoryId());
+        filters.put("merchantId", query.getMerchantId());
+        filters.put("status", query.getStatus());
+        filters.put("sort", query.getSort());
+        filters.put("minPrice", query.getMinPrice());
+        filters.put("maxPrice", query.getMaxPrice());
+        filters.put("offset", query.getOffset());
+        filters.put("size", query.getSize());
+        boolean search = "search".equals(scope);
+        return cacheListHelper.get("product:" + scope, filters,
+                new TypeReference<PageResult<Product>>() {},
+                () -> search ? searchProductPage(query) : getProductPage(query));
+    }
+
+    @Override
     public PageResult<Product> getCachedPage(ProductQuery query) {
         Map<String, Object> filters = new HashMap<>();
         filters.put("name", query.getName());

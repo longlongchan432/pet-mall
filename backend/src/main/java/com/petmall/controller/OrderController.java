@@ -1,5 +1,6 @@
 package com.petmall.controller;
 
+import com.petmall.common.CacheListHelper;
 import com.petmall.common.Result;
 import com.petmall.entity.Order;
 import com.petmall.service.LogisticsService;
@@ -20,6 +21,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/order")
 public class OrderController {
+    @Autowired private CacheListHelper cacheListHelper;
     @Autowired
     private OrderService orderService;
     @Autowired
@@ -54,10 +56,15 @@ public class OrderController {
     }
 
     @GetMapping("/list")
-    public Result<List<Order>> getUserOrders(HttpServletRequest request) {
+    public Result<Map<String, Object>> getUserOrders(
+            @RequestParam(required = false) Integer status,
+            @RequestParam(defaultValue = "1") Integer page,
+            @RequestParam(defaultValue = "10") Integer size,
+            HttpServletRequest request) {
         Long userId = (Long) request.getAttribute("userId");
-        List<Order> orders = orderService.getUserOrders(userId);
-        return Result.success(orders);
+        int p = page == null || page < 1 ? 1 : page;
+        int s = size == null || size < 1 ? 10 : Math.min(size, 50);
+        return Result.success(orderService.getUserOrderPage(userId, status, p, s));
     }
 
     @PostMapping("/pay")
@@ -73,7 +80,8 @@ public class OrderController {
         }
         try {
             if (orderService.payOrder(orderId, paymentMethod, password, couponUserId)) {
-                return Result.success("支付成功");
+                cacheListHelper.invalidate("order");   // 订单状态变了，缓存失效
+            return Result.success("支付成功");
             }
             return Result.error("支付失败");
         } catch (Exception e) {
@@ -91,6 +99,7 @@ public class OrderController {
         }
         if (orderService.receiveOrder(orderId)) {
             logisticsService.signOnReceive(orderId);   // 物流末节点立即签收
+            cacheListHelper.invalidate("order");   // 订单状态变了，缓存失效
             return Result.success("确认收货成功");
         }
         return Result.error("确认收货失败");
@@ -105,6 +114,7 @@ public class OrderController {
             return Result.error("订单不存在或无权限");
         }
         if (orderService.cancelOrder(orderId)) {
+            cacheListHelper.invalidate("order");   // 订单状态变了，缓存失效
             return Result.success("取消订单成功");
         }
         return Result.error("取消订单失败");
@@ -119,6 +129,7 @@ public class OrderController {
             return Result.error("订单不存在或无权限");
         }
         if (orderService.refundOrder(orderId)) {
+            cacheListHelper.invalidate("order");   // 订单状态变了，缓存失效
             return Result.success("退款申请成功");
         }
         return Result.error("退款申请失败");
@@ -178,6 +189,7 @@ public class OrderController {
         if (orderService.shipOrder(orderId, logisticsNo, logisticsServiceImpl.companies().stream()
                 .filter(c -> c.get("code").equals(finalCode)).map(c -> c.get("name")).findFirst().orElse(companyCode))) {
             logisticsService.createRecord(orderId, code, logisticsNo);
+            cacheListHelper.invalidate("order");   // 订单状态变了，缓存失效
             return Result.success("发货成功");
         }
         return Result.error("发货失败");

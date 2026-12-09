@@ -139,6 +139,23 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
+    public Map<String, Object> getUserOrderPage(Long userId, Integer status, int pageNum, int pageSize) {
+        Map<String, Object> filters = new HashMap<>();
+        filters.put("userId", userId); filters.put("status", status);
+        filters.put("page", pageNum); filters.put("size", pageSize);
+        return cacheListHelper.get("order", filters,   // 统一 scope：invalidate("order") 一把清
+                new TypeReference<Map<String, Object>>() {},
+                () -> {
+                    List<Order> orders = orderMapper.selectUserPage(userId, status,
+                            (pageNum - 1) * pageSize, pageSize);
+                    int total = orderMapper.countUserPage(userId, status);
+                    Map<String, Object> data = new HashMap<>();
+                    data.put("list", orders); data.put("total", total);
+                    return data;
+                });
+    }
+
+    @Override
     public Map<String, Object> getOrderPage(Integer status, Long merchantId, int pageNum, int pageSize) {
         Map<String, Object> filters = new HashMap<>();
         filters.put("status", status); filters.put("merchantId", merchantId);
