@@ -2,7 +2,9 @@ package com.petmall.controller;
 
 import com.petmall.common.Result;
 import com.petmall.entity.Order;
+import com.petmall.service.LogisticsService;
 import com.petmall.service.OrderService;
+import com.petmall.service.impl.LogisticsServiceImpl;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
@@ -20,6 +22,10 @@ import java.util.Map;
 public class OrderController {
     @Autowired
     private OrderService orderService;
+    @Autowired
+    private LogisticsService logisticsService;
+    @Autowired
+    private LogisticsServiceImpl logisticsServiceImpl;   // 公司下拉列表
 
     @PostMapping("/create")
     public Result<Order> createOrder(@RequestBody Order order, HttpServletRequest request) {
@@ -84,6 +90,7 @@ public class OrderController {
             return Result.error("订单不存在或无权限");
         }
         if (orderService.receiveOrder(orderId)) {
+            logisticsService.signOnReceive(orderId);   // 物流末节点立即签收
             return Result.success("确认收货成功");
         }
         return Result.error("确认收货失败");
@@ -143,13 +150,26 @@ public class OrderController {
         }
         Long merchantId = (Long) request.getAttribute("userId");
         Long orderId = Long.valueOf(params.get("orderId").toString());
-        String logisticsNo = params.get("logisticsNo").toString();
-        String logisticsCompany = params.get("logisticsCompany").toString();
+        String logisticsNo = params.get("logisticsNo") == null ? "" : params.get("logisticsNo").toString().trim();
+        String companyCode = params.get("logisticsCompany") == null ? "" : params.get("logisticsCompany").toString().trim();
+        // 兼容老前端传中文公司名：转成 code
+        String code = companyCode;
+        if (!code.matches("[A-Z]+")) {
+            for (Map<String, String> c : logisticsServiceImpl.companies()) {
+                if (c.get("name").equals(companyCode)) { code = c.get("code"); break; }
+            }
+        }
+        String err = logisticsService.validateTrackingNo(code, logisticsNo);
+        if (err != null) return Result.error(400, err);
+        final String finalCode = code;
         Order order = orderService.getOrderById(orderId);
         if (order == null || !order.getMerchantId().equals(merchantId)) {
             return Result.error("订单不存在或无权限");
         }
-        if (orderService.shipOrder(orderId, logisticsNo, logisticsCompany)) {
+        if (orderService.shipOrder(orderId, logisticsNo, logisticsServiceImpl.companies().stream()
+                .filter(c -> c.get("code").equals(finalCode)).map(c -> c.get("name")).findFirst().orElse(companyCode))) {
+            logisticsService.createRecord(orderId, code, logisticsNo);
+       
             return Result.success("发货成功");
         }
         return Result.error("发货失败");
@@ -190,34 +210,14 @@ public class OrderController {
         if (role != 2 && !order.getUserId().equals(userId) && !order.getMerchantId().equals(userId)) {
             return Result.error(403, "无权限访问");
         }
-        List<Map<String, Object>> tracks = new ArrayList<>();
-        if (order.getShipTime() == null) {
-            return Result.success(tracks);
-        }
-        // ponytail: 轨迹按发货时间推算（种子单号为假号，真实快递API接不上）；接快递100只需替换本段
-        long shipMs = order.getShipTime().getTime();
-        long now = System.currentTimeMillis();
-        String company = order.getLogisticsCompany() == null ? "快递" : order.getLogisticsCompany();
-        long[] offsets = {0L, 6 * 3600_000L, 24 * 3600_000L, 48 * 3600_000L};
-        String[] descs = {
-            company + "已揽收，物流单号：" + order.getLogisticsNo(),
-            "快件已发出，正在运往目的地",
-            "快件已到达【本地转运中心】",
-            "快件正在派送中，请保持电话畅通"
-        };
-        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
-        boolean signed = order.getReceiveTime() != null;
-        for (int i = 0; i < offsets.length; i++) {
-            long t = shipMs + offsets[i];
-            if (signed || now >= t) {
-                tracks.add(trackNode(fmt.format(new Date(t)), descs[i]));
-            }
-        }
-        if (signed) {
-            tracks.add(trackNode(fmt.format(order.getReceiveTime()), "快件已签收，感谢使用" + company));
-        }
-        Collections.reverse(tracks);
-        return Result.success(tracks);
+        // 轨迹从 DB 读（运单+轨迹表），不再按发货时间现算假数据（docs/logistics-v1.md）
+        return Result.success(logisticsService.getTraces(id));
+    }
+
+    /** 物流公司下拉列表（code + 名称）。 */
+    @GetMapping("/logistics/companies")
+    public Result<List<Map<String, String>>> logisticsCompanies() {
+        return Result.success(logisticsServiceImpl.companies());
     }
 
     private Map<String, Object> trackNode(String time, String description) {

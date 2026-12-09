@@ -49,11 +49,16 @@
       </el-table>
       <el-dialog title="发货" :visible.sync="shipDialogVisible">
         <el-form :model="shipForm" label-width="100px">
-          <el-form-item label="物流单号">
-            <el-input v-model="shipForm.logisticsNo"></el-input>
-          </el-form-item>
           <el-form-item label="物流公司">
-            <el-input v-model="shipForm.logisticsCompany"></el-input>
+            <el-select v-model="shipForm.logisticsCompany" placeholder="请选择物流公司" style="width:100%">
+              <el-option v-for="c in companies" :key="c.code" :label="c.name" :value="c.code"/>
+            </el-select>
+          </el-form-item>
+          <el-form-item label="物流单号">
+            <el-input v-model="shipForm.logisticsNo" placeholder="按所选公司格式填写"></el-input>
+          </el-form-item>
+          <el-form-item v-if="!validTrackingNo" label-width="100px">
+            <span class="track-tip">单号格式与所选物流公司不符，请核对后重试</span>
           </el-form-item>
         </el-form>
         <div slot="footer">
@@ -78,12 +83,24 @@ export default {
       shipForm: {
         orderId: null,
         logisticsNo: '',
-        logisticsCompany: ''
+        logisticsCompany: 'SF'
+      },
+      companies: []
+    }
+  },
+  computed: {
+    validTrackingNo() {
+      const no = this.shipForm.logisticsNo || ''
+      const rules = {
+        SF: /^\d{12}|SF\d{10,15}$/, ZTO: /^\d{12,15}$/, YTO: /^\d{12,15}$/,
+        YD: /^\d{12,15}$/, JD: /^\d{12,15}$/, EMS: /^[A-Z]{2}\d{9}CN$/, POST: /^\d{13}$/
       }
+      return !no || rules[this.shipForm.logisticsCompany]?.test(no) !== false
     }
   },
   mounted() {
     this.loadOrders()
+    this.loadCompanies()
   },
   methods: {
     async loadOrders() {
@@ -119,7 +136,17 @@ export default {
       this.shipForm.orderId = order.id
       this.shipDialogVisible = true
     },
+    async loadCompanies() {
+      try {
+        const res = await api.get('/order/logistics/companies')
+        if (res.code === 200) this.companies = res.data || []
+      } catch (e) { /* 下拉为空时仍可手填 */ }
+    },
     async shipOrder() {
+      if (!this.shipForm.logisticsNo || !this.validTrackingNo) {
+        this.$message.warning('请填写正确格式的物流单号')
+        return
+      }
       try {
         const res = await api.post('/order/merchant/ship', this.shipForm)
         if (res.code === 200) {
@@ -158,6 +185,7 @@ export default {
 .order-list {
   padding: 20px;
 }
+.track-tip { color: #E6A23C; font-size: 12px; }
 </style>
 
 

@@ -1,0 +1,22 @@
+package com.petmall.service;
+
+import java.util.List;
+import java.util.Map;
+
+/** 模拟物流系统（docs/logistics-v1.md）。 */
+public interface LogisticsService {
+    /** 校验物流公司+单号格式，错误返回提示；合法返回 null。 */
+    String validateTrackingNo(String companyCode, String trackingNo);
+
+    /** 发货：建运单 + 生成 5 条轨迹节点（status=0 待发生）。 */
+    void createRecord(Long orderId, String companyCode, String trackingNo);
+
+    /** 查轨迹（只读 DB，不再现算）。返回 [{time, description, status}]。 */
+    List<Map<String, Object>> getTraces(Long orderId);
+
+    /** 用户确认收货：末节点立即签收 + 运单 status=1。 */
+    void signOnReceive(Long orderId);
+
+    /** 定时任务：把 node_time<=now 的待发生节点推进为已发生，返回推进条数。 */
+    int advanceTraces();
+}

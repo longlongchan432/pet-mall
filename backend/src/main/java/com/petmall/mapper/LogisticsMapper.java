@@ -1,0 +1,23 @@
+package com.petmall.mapper;
+
+import com.petmall.entity.LogisticsRecord;
+import com.petmall.entity.LogisticsTrace;
+import org.apache.ibatis.annotations.Param;
+
+import java.util.Date;
+import java.util.List;
+
+/** 物流运单与轨迹（docs/logistics-v1.md）。 */
+public interface LogisticsMapper {
+    int insertRecord(LogisticsRecord record);
+    LogisticsRecord selectByOrderId(@Param("orderId") Long orderId);
+    int signRecord(@Param("orderId") Long orderId);
+
+    int insertTrace(LogisticsTrace trace);
+    /** 查轨迹：按 seq 升序。 */
+    List<LogisticsTrace> selectTraces(@Param("recordId") Long recordId);
+    /** 把 node_time<=now 且待发生的节点推进为已发生，返回影响行数。 */
+    int advanceTraces(@Param("now") Date now);
+    /** 用户确认收货时立即签收最后一个节点。 */
+    int signFinalTrace(@Param("recordId") Long recordId, @Param("now") Date now);
+}

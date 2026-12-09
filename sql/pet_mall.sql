@@ -563,3 +563,31 @@ UNLOCK TABLES;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
 -- Dump completed on 2026-11-18 18:02:19
+
+-- ── 物流模块（docs/logistics-v1.md）──────────────────────────────
+CREATE TABLE IF NOT EXISTS `logistics_record` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `order_id` bigint NOT NULL COMMENT '订单ID（一单一运单）',
+  `company_code` varchar(16) NOT NULL COMMENT '物流公司编码 SF/ZTO/YTO/YD/JD/EMS/POST',
+  `company_name` varchar(32) NOT NULL COMMENT '物流公司名称',
+  `tracking_no` varchar(50) NOT NULL COMMENT '物流单号',
+  `status` int NOT NULL DEFAULT 0 COMMENT '0在途 1已签收',
+  `est_delivery` datetime DEFAULT NULL COMMENT '预计送达时间',
+  `created_at` datetime DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_order_id` (`order_id`),
+  UNIQUE KEY `uk_tracking_no` (`tracking_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='物流运单表';
+
+CREATE TABLE IF NOT EXISTS `logistics_trace` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `record_id` bigint NOT NULL COMMENT '运单ID',
+  `seq` int NOT NULL COMMENT '节点序号 0揽收…4签收',
+  `node_time` datetime NOT NULL COMMENT '节点发生时间（计划时预填）',
+  `location` varchar(100) DEFAULT NULL COMMENT '地点',
+  `description` varchar(200) NOT NULL COMMENT '轨迹描述',
+  `status` int NOT NULL DEFAULT 0 COMMENT '0待发生 1已发生',
+  PRIMARY KEY (`id`),
+  KEY `idx_record_seq` (`record_id`, `seq`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='物流轨迹明细表';

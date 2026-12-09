@@ -116,6 +116,7 @@
         </el-dialog>
         <!-- 物流跟踪弹窗 -->
         <el-dialog title="物流跟踪" :visible.sync="trackDialogVisible" width="520px">
+          <div v-if="trackList.length > 0" class="track-sim-tip">测试环境模拟物流数据，轨迹按物流规律推进</div>
           <div v-if="trackList.length === 0" class="track-empty">暂无物流信息，商家发货后可查看</div>
           <el-timeline v-else>
             <el-timeline-item
@@ -123,9 +124,12 @@
               :key="i"
               :timestamp="t.time"
               placement="top"
-              :color="i === 0 ? '#67C23A' : '#909399'"
+              :color="t.status === 1 ? '#67C23A' : '#C0C4CC'"
             >
-              {{ t.description }}
+              <span :class="t.status === 1 ? '' : 'track-pending'">
+                {{ t.description }}
+                <el-tag v-if="t.status === 0" size="mini" type="info">待发生</el-tag>
+              </span>
             </el-timeline-item>
           </el-timeline>
           <span slot="footer">
@@ -614,6 +618,11 @@ export default {
 .refund-status.refunded {
   color: #67C23A;
 }
+.track-sim-tip {
+  color: #E6A23C; font-size: 12px; margin-bottom: 12px;
+  background: #fdf6ec; padding: 6px 10px; border-radius: 4px;
+}
+.track-pending { color: #C0C4CC; }
 </style>
 
 

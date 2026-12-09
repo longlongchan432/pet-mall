@@ -1,0 +1,139 @@
+package com.petmall.service.impl;
+
+import com.petmall.entity.LogisticsRecord;
+import com.petmall.entity.LogisticsTrace;
+import com.petmall.mapper.LogisticsMapper;
+import com.petmall.service.LogisticsService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.text.SimpleDateFormat;
+import java.util.*;
+
+/** 模拟物流系统：结构真实（DB+状态机+时间推进），数据是测试环境模拟（docs/logistics-v1.md）。 */
+@Service
+public class LogisticsServiceImpl implements LogisticsService {
+    private static final Logger log = LoggerFactory.getLogger(LogisticsServiceImpl.class);
+
+    /** 物流公司：code → 名称 + 单号正则。 */
+    private static final Map<String, String[]> COMPANIES = new LinkedHashMap<>();
+    static {
+        COMPANIES.put("SF",   new String[]{"顺丰速运", "\\d{12}|SF\\d{10,15}"});
+        COMPANIES.put("ZTO",  new String[]{"中通快递", "\\d{12,15}"});
+        COMPANIES.put("YTO",  new String[]{"圆通速递", "\\d{12,15}"});
+        COMPANIES.put("YD",   new String[]{"韵达快递", "\\d{12,15}"});
+        COMPANIES.put("JD",   new String[]{"京东物流", "\\d{12,15}"});
+        COMPANIES.put("EMS",  new String[]{"EMS", "[A-Z]{2}\\d{9}CN"});
+        COMPANIES.put("POST", new String[]{"中国邮政", "\\d{13}"});
+    }
+
+    /** 节点偏移与描述（相对发货时间）。 */
+    private static final long[] OFFSETS = {0L, 6L, 24L, 42L, 48L};
+    private static final String[] STAGES = {"已揽收", "已发出", "已到达", "正在派送", "已签收"};
+
+    @Autowired private LogisticsMapper mapper;
+
+    @Override
+    public String validateTrackingNo(String companyCode, String trackingNo) {
+        if (companyCode == null || !COMPANIES.containsKey(companyCode)) {
+            return "请选择有效的物流公司";
+        }
+        if (trackingNo == null || !trackingNo.matches(COMPANIES.get(companyCode)[1])) {
+            return "单号格式与所选物流公司不符（" + COMPANIES.get(companyCode)[0] + "）";
+        }
+        return null;
+    }
+
+    /** 供前端下拉：[[{code,name}]]。 */
+    public List<Map<String, String>> companies() {
+        List<Map<String, String>> out = new ArrayList<>();
+        for (Map.Entry<String, String[]> e : COMPANIES.entrySet()) {
+            Map<String, String> m = new LinkedHashMap<>();
+            m.put("code", e.getKey()); m.put("name", e.getValue()[0]);
+            out.add(m);
+        }
+        return out;
+    }
+
+    @Override
+    @Transactional
+    public void createRecord(Long orderId, String companyCode, String trackingNo) {
+        if (mapper.selectByOrderId(orderId) != null) return;  // 幂等：一单一运单
+
+        String[] company = COMPANIES.get(companyCode);
+        LogisticsRecord rec = new LogisticsRecord();
+        rec.setOrderId(orderId);
+        rec.setCompanyCode(companyCode);
+        rec.setCompanyName(company[0]);
+        rec.setTrackingNo(trackingNo);
+        rec.setStatus(0);
+        Date now = new Date();
+        rec.setEstDelivery(new Date(now.getTime() + 3L * 24 * 3600_000));
+        mapper.insertRecord(rec);
+
+        SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm");
+        for (int i = 0; i < OFFSETS.length; i++) {
+            LogisticsTrace t = new LogisticsTrace();
+            t.setRecordId(rec.getId());
+            t.setSeq(i);
+            t.setNodeTime(new Date(now.getTime() + OFFSETS[i] * 3600_000));
+            t.setLocation(location(i));
+            t.setDescription(company[0] + "：" + STAGES[i] +
+                    (i == 0 ? "，运单号 " + trackingNo : "") + "【模拟物流数据】");
+            // 第 0 个节点（揽收）发货时即已发生
+            t.setStatus(i == 0 ? 1 : 0);
+            mapper.insertTrace(t);
+        }
+        log.info("物流运单已创建 orderId={} company={} no={} 预计送达={}",
+                 orderId, company[0], trackingNo, fmt.format(rec.getEstDelivery()));
+    }
+
+    private String location(int seq) {
+        switch (seq) {
+            case 0: return "发货地网点";
+            case 1: return "发货地转运中心";
+            case 2: return "目的地转运中心";
+            case 3: return "目的地派送网点";
+            default: return "收货地址";
+        }
+    }
+
+    @Override
+    public List<Map<String, Object>> getTraces(Long orderId) {
+        LogisticsRecord rec = mapper.selectByOrderId(orderId);
+        if (rec == null) return Collections.emptyList();  // 老订单无运单 → 空，不报错
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (LogisticsTrace t : mapper.selectTraces(rec.getId())) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("time", fmt.format(t.getNodeTime()));
+            m.put("description", t.getDescription());
+            m.put("status", t.getStatus());
+            out.add(m);
+        }
+        Collections.reverse(out);  // 最新的在前
+        return out;
+    }
+
+    @Override
+    @Transactional
+    public void signOnReceive(Long orderId) {
+        LogisticsRecord rec = mapper.selectByOrderId(orderId);
+        if (rec == null || rec.getStatus() == 1) return;
+        mapper.signFinalTrace(rec.getId(), new Date());
+        mapper.signRecord(orderId);
+        log.info("物流签收 orderId={} no={}", orderId, rec.getTrackingNo());
+    }
+
+    @Override
+    @Scheduled(initialDelay = 60_000L, fixedDelay = 30 * 60_000L)
+    public int advanceTraces() {
+        int n = mapper.advanceTraces(new Date());
+        if (n > 0) log.info("物流轨迹推进 {} 个节点", n);
+        return n;
+    }
+}

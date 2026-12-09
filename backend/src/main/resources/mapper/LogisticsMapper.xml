@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.petmall.mapper.LogisticsMapper">
+
+    <resultMap id="RecordMap" type="com.petmall.entity.LogisticsRecord">
+        <id column="id" property="id"/>
+        <result column="order_id" property="orderId"/>
+        <result column="company_code" property="companyCode"/>
+        <result column="company_name" property="companyName"/>
+        <result column="tracking_no" property="trackingNo"/>
+        <result column="status" property="status"/>
+        <result column="est_delivery" property="estDelivery"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+    </resultMap>
+
+    <resultMap id="TraceMap" type="com.petmall.entity.LogisticsTrace">
+        <id column="id" property="id"/>
+        <result column="record_id" property="recordId"/>
+        <result column="seq" property="seq"/>
+        <result column="node_time" property="nodeTime"/>
+        <result column="location" property="location"/>
+        <result column="description" property="description"/>
+        <result column="status" property="status"/>
+    </resultMap>
+
+    <insert id="insertRecord" parameterType="com.petmall.entity.LogisticsRecord"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO logistics_record (order_id, company_code, company_name, tracking_no, status, est_delivery)
+        VALUES (#{orderId}, #{companyCode}, #{companyName}, #{trackingNo}, #{status}, #{estDelivery})
+    </insert>
+
+    <select id="selectByOrderId" resultMap="RecordMap">
+        SELECT * FROM logistics_record WHERE order_id = #{orderId}
+    </select>
+
+    <update id="signRecord">
+        UPDATE logistics_record SET status = 1 WHERE order_id = #{orderId}
+    </update>
+
+    <insert id="insertTrace" parameterType="com.petmall.entity.LogisticsTrace">
+        INSERT INTO logistics_trace (record_id, seq, node_time, location, description, status)
+        VALUES (#{recordId}, #{seq}, #{nodeTime}, #{location}, #{description}, #{status})
+    </insert>
+
+    <select id="selectTraces" resultMap="TraceMap">
+        SELECT * FROM logistics_trace WHERE record_id = #{recordId} ORDER BY seq ASC
+    </select>
+
+    <update id="advanceTraces">
+        UPDATE logistics_trace SET status = 1
+        WHERE status = 0 AND node_time &lt;= #{now}
+    </update>
+
+    <update id="signFinalTrace">
+        UPDATE logistics_trace SET status = 1, node_time = #{now}
+        WHERE record_id = #{recordId} AND seq = 4
+    </update>
+
+</mapper>
