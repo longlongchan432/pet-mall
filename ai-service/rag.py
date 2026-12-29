@@ -212,6 +212,103 @@ def refresh_if_stale(force: bool = False) -> bool:
         _refreshing = False
 
 
+# 最近一次增量索引成功的时间（/health 排查用）
+_last_index_at = None
+
+
+def _fetch_product(product_id: int):
+    """拉单个商品详情。
+
+    返回 (detail, fetched)：fetched=False 表示**没拉到**（网络/接口异常），
+    不能当成「商品已下架」处理——否则一次网络抖动就会把一个在售商品从索引里删掉。
+    """
+    import httpx
+    try:
+        resp = httpx.get(f"{config.MALL_API_BASE}/product/public/{product_id}",
+                         timeout=10, trust_env=False)
+        payload = resp.json() or {}
+        if payload.get("code") != 200:
+            return None, True          # 接口正常返回但没有这个商品 → 已删除
+        return payload.get("data"), True
+    except Exception as e:
+        log.warning("拉取商品 %s 详情失败: %s", product_id, str(e)[:200])
+        return None, False
+
+
+def index_product(product_id: int) -> dict:
+    """单商品增量索引（docs/rag-event-index-v1.md §5.2）。
+
+    事件粒度是「商品」而不是「评价」：评价事件也重建该商品的全部 chunk，
+    因为评价可能被拒绝/删除，单条 upsert 处理不了「删除」。
+
+    返回 {productId, chunks, deleted} 或 {skipped/error}：
+    - skipped → 调用方返回 200（重试也没用，比如没配 key）
+    - error   → 调用方返回 5xx，让 RocketMQ 重试
+    不往外抛异常，与 rag_search 风格一致。
+    """
+    pid = int(product_id)
+
+    if not config.DASHSCOPE_EMBED_KEY:
+        return {"skipped": "未配置 embedding key，索引不更新"}
+
+    col = _milvus_collection()
+    if col is None:
+        # 集合正在被全量重建切换 / Milvus 暂不可用：让后端重试，重试时会重新取 current_collection()
+        return {"error": "知识库集合暂不可用（可能正在全量重建）"}
+
+    detail, fetched = _fetch_product(pid)
+    if not fetched:
+        return {"error": "拉取商品详情失败"}
+    # /product/public/{id} 不按状态过滤，必须自己判 status：0 表示下架
+    if not detail or int(detail.get("status") or 0) != 1:
+        col.delete(f"product_id == {pid}")
+        col.flush()
+        log.info("增量索引：商品 %s 已下架/删除，移除旧向量", pid)
+        return {"productId": pid, "chunks": 0, "deleted": True}
+
+    import build_rag_index as builder
+    chunks = builder.build_chunks([detail])          # 商品描述 + 该商品全部已通过评价
+    if not chunks:
+        col.delete(f"product_id == {pid}")
+        col.flush()
+        return {"productId": pid, "chunks": 0, "deleted": True}
+
+    # 先算向量再删旧数据：embedding 失败时旧索引还在，不会出现「删了又没插上」的空窗
+    vectors = embed([c["text"] for c in chunks])
+    if not vectors or len(vectors) != len(chunks):
+        return {"error": "embedding 失败（额度或网络）"}
+
+    col.delete(f"product_id == {pid}")               # 先删后插：评价变少时 upsert 删不掉多余 chunk
+    col.insert([
+        [c["doc_id"] for c in chunks],
+        [c["product_id"] for c in chunks],
+        [c["source"] for c in chunks],
+        [c["text"] for c in chunks],
+        [c["product_name"] for c in chunks],
+        [c["rating"] for c in chunks],
+        vectors,
+    ])
+    col.flush()                                      # 不 flush 则新数据不可检索（docs/rag-v1.md 踩过的坑）
+    try:
+        col.load()                                   # 已 load 的集合 flush 后重新 load，确保新 segment 参与检索
+    except Exception as e:
+        log.debug("增量索引后 load 失败（不影响入库）: %s", str(e)[:200])
+
+    global _last_index_at
+    _last_index_at = time.strftime("%Y-%m-%d %H:%M:%S")
+    log.info("增量索引完成 productId=%s chunks=%d", pid, len(chunks))
+    return {"productId": pid, "chunks": len(chunks), "deleted": False}
+
+
+def index_stats() -> dict:
+    """索引状态快照（/health 用，不连 Milvus，避免健康检查被网络超时拖慢）。"""
+    return {
+        "collection": current_collection(),
+        "last_index_at": _last_index_at,
+        "refreshing": _refreshing,
+    }
+
+
 def health() -> dict:
     """调试用：embedding 与 Milvus 的连通状态。"""
     return {
@@ -220,14 +317,16 @@ def health() -> dict:
         "milvus": "ok" if _milvus_collection(connect_only=True) else "unavailable",
         "collection": current_collection(),
         "refreshing": _refreshing,
+        "last_index_at": _last_index_at,
     }
 
 
 def _reset_for_test():
     """仅供自测：重置失败标志和客户端缓存。"""
-    global _embed_client, _embed_failed, _milvus_failed, _active_collection, _refreshing
+    global _embed_client, _embed_failed, _milvus_failed, _active_collection, _refreshing, _last_index_at
     _embed_client = None
     _embed_failed = False
     _milvus_failed = False
+    _last_index_at = None
     _active_collection = None
     _refreshing = False

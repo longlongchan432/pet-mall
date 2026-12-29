@@ -135,6 +135,15 @@
             <version>2.2.1</version>
         </dependency>
 
+        <!-- RocketMQ 客户端（docs/rag-event-index-v1.md）：商品/评价变更 → AI 知识库增量索引。
+             只用原生 client 不用 starter：starter 的自动装配在连不上 broker 时会让整个
+             Spring 上下文启动失败，而这是一条旁路，必须能降级。 -->
+        <dependency>
+            <groupId>org.apache.rocketmq</groupId>
+            <artifactId>rocketmq-client</artifactId>
+            <version>5.3.2</version>
+        </dependency>
+
         <!-- Spring Boot Test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

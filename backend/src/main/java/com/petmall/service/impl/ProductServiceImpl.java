@@ -6,6 +6,7 @@ import com.petmall.common.PageResult;
 import com.petmall.dto.ProductQuery;
 import com.petmall.entity.Product;
 import com.petmall.mapper.ProductMapper;
+import com.petmall.mq.RagEventPublisher;
 import com.petmall.service.ProductService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -18,6 +19,7 @@ import java.util.Map;
 @Service
 public class ProductServiceImpl implements ProductService {
     @Autowired private CacheListHelper cacheListHelper;
+    @Autowired private RagEventPublisher ragEventPublisher;
     @Autowired
     private ProductMapper productMapper;
 
@@ -94,7 +96,10 @@ public class ProductServiceImpl implements ProductService {
         product.setSales(0);
         product.setCreateTime(new Date());
         boolean ok = productMapper.insert(product) > 0;
-        if (ok) cacheListHelper.invalidate("product");
+        if (ok) {
+            cacheListHelper.invalidate("product");
+            ragEventPublisher.publishProduct(product.getId());   // 新商品进 AI 知识库
+        }
         return ok;
     }
 
@@ -102,21 +107,30 @@ public class ProductServiceImpl implements ProductService {
     public boolean updateProduct(Product product) {
         product.setUpdateTime(new Date());
         boolean ok = productMapper.update(product) > 0;
-        if (ok) cacheListHelper.invalidate("product");
+        if (ok) {
+            cacheListHelper.invalidate("product");
+            ragEventPublisher.publishProduct(product.getId());   // 描述/价格变了要重建该商品向量
+        }
         return ok;
     }
 
     @Override
     public boolean updateProductStatus(Long id, Integer status) {
         boolean ok = productMapper.updateStatus(id, status) > 0;
-        if (ok) cacheListHelper.invalidate("product");
+        if (ok) {
+            cacheListHelper.invalidate("product");
+            ragEventPublisher.publishProduct(id);                // 下架 → 索引侧只删不建
+        }
         return ok;
     }
 
     @Override
     public boolean deleteProduct(Long id) {
         boolean ok = productMapper.delete(id) > 0;
-        if (ok) cacheListHelper.invalidate("product");
+        if (ok) {
+            cacheListHelper.invalidate("product");
+            ragEventPublisher.publishProduct(id);
+        }
         return ok;
     }
 }

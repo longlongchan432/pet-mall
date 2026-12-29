@@ -9,6 +9,7 @@ import com.petmall.entity.Review;
 import com.petmall.mapper.OrderItemMapper;
 import com.petmall.mapper.OrderMapper;
 import com.petmall.mapper.ReviewMapper;
+import com.petmall.mq.RagEventPublisher;
 import com.petmall.service.ReviewAuditService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -25,6 +26,7 @@ import java.util.Map;
 @RequestMapping("/review")
 public class ReviewController {
     @Autowired private CacheListHelper cacheListHelper;
+    @Autowired private RagEventPublisher ragEventPublisher;
     @Autowired
     private ReviewMapper reviewMapper;
     @Autowired
@@ -130,6 +132,10 @@ public class ReviewController {
                 if (audit.getDecision() == ReviewAuditService.Decision.REJECT) {
                     return Result.error(400, message);   // 拒绝：业务错误码
                 }
+                // 只有"自动发布"的评价正文才会进入 AI 知识库（待审核/被拒的不对外可见）
+                if ("1".equals(status)) {
+                    ragEventPublisher.publishReview(review.getProductId());
+                }
                 return Result.success(message);
             }
         } catch (DuplicateKeyException e) {
@@ -210,9 +216,12 @@ public class ReviewController {
         if (userRole != 2) {
             return Result.error(403, "无权限操作");
         }
+        // 先取 productId：改完状态/删完记录就查不到了，AI 索引侧要靠它定位商品
+        Review target = reviewMapper.selectById(id);
         if (reviewMapper.updateStatus(id, 1) > 0) {
             cacheListHelper.invalidate("review");   // 评价列表缓存失效
             cacheListHelper.invalidate("product");  // 商品卡片评价数变了
+            if (target != null) ragEventPublisher.publishReview(target.getProductId());
             return Result.success("评价审核通过");
         }
         return Result.error("审核失败");
@@ -231,9 +240,12 @@ public class ReviewController {
         if (userRole != 2) {
             return Result.error(403, "无权限操作");
         }
+        Review target = reviewMapper.selectById(id);
         if (reviewMapper.updateStatus(id, 2) > 0) {
             cacheListHelper.invalidate("review");
             cacheListHelper.invalidate("product");
+            // 拒绝后评价正文不该再出现在语义检索里 → 同样触发该商品重建
+            if (target != null) ragEventPublisher.publishReview(target.getProductId());
             return Result.success("评价已拒绝");
         }
         return Result.error("操作失败，评价不存在");
@@ -248,7 +260,10 @@ public class ReviewController {
         if (userRole != 2) {
             return Result.error(403, "无权限操作");
         }
+        // 删除前先记住商品：删完就查不到 productId，索引侧会残留这条评价
+        Review target = reviewMapper.selectById(id);
         if (reviewMapper.delete(id) > 0) {
+            if (target != null) ragEventPublisher.publishReview(target.getProductId());
             return Result.success("评价已删除");
         }
         return Result.error("删除失败，评价不存在");

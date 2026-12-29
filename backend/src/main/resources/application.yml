@@ -103,6 +103,23 @@ order:
   pay:
     timeout-minutes: 30 # 待支付订单超时自动取消并回补库存（每 60s 扫描一次）
 
+# RAG 知识库增量索引事件（docs/rag-event-index-v1.md）
+# 商品/评价变更 → RocketMQ → 后端消费 → 调 AI 的 /api/rag/index 只重建该商品
+# 本机开发直连虚拟机上那套 2 主 2 从集群，本地不装 MQ；集群不可达时降级不阻断启动
+petmall:
+  rag-event:
+    enabled: ${RAG_EVENT_ENABLED:true}
+    name-server: ${ROCKETMQ_NAME_SERVER:192.168.100.129:9876;192.168.100.132:9876}
+    topic: PETMALL_RAG_INDEX
+    producer-group: petmall-rag-index-producer
+    consumer-group: petmall-rag-index-consumer
+    # 本机跑 AI 服务是 127.0.0.1；容器里由 compose 注入 http://petmall-ai:8082/api/rag/index
+    ai-index-url: ${AI_INDEX_URL:http://127.0.0.1:8082/api/rag/index}
+    ai-index-token: ${RAG_INDEX_TOKEN:}
+    reconnect-ms: 60000        # 连不上 broker 时多久重连一次
+    send-timeout-ms: 3000      # 发消息超时，超了就丢这条事件（全量重建兜底）
+    http-timeout-ms: 5000      # 调 AI 增量索引接口的超时
+
 # 文件上传配置
 file:
   storage:

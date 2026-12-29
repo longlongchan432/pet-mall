@@ -2,6 +2,7 @@
 
 接口：
   GET    /health              健康检查
+  POST   /api/rag/index       单商品增量索引（后端 RocketMQ 消费者调用，docs/rag-event-index-v1.md）
   GET    /api/usage            AI 用量统计（管理员）
   POST   /api/chat/stream     SSE 流式对话（body: {session_id, message, token?}）
   GET    /api/chat/history    回放某会话历史（过滤内部附注）
@@ -11,13 +12,14 @@
   DELETE /api/sessions/{id}   物理删除某会话（校验归属）
 """
 import asyncio
+import hmac
 import json
 import re
 import uuid
 
 from fastapi import FastAPI, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
@@ -33,16 +35,23 @@ app = FastAPI(title="宠旅驿站 AI 导购服务")
 
 @app.on_event("startup")
 async def _rag_background_refresh():
-    """§12：服务启动 + 每 6 小时后台刷新 RAG 知识库（不阻塞请求）。"""
+    """启动 + 每 RAG_FULL_REBUILD_HOURS 小时做一次**兜底**全量重建（不阻塞请求）。
+
+    增量索引已由 RocketMQ 事件驱动（docs/rag-event-index-v1.md），这里只负责补漏掉的事件，
+    所以间隔从 6 小时降到 24 小时；蓝绿集合切换逻辑不变。
+    """
     async def loop():
         # 启动后先等 3 秒，让 Milvus/后端都就绪
         await asyncio.sleep(3)
         while True:
+            ok = False
             try:
-                await asyncio.to_thread(rag.refresh_if_stale)
+                ok = await asyncio.to_thread(rag.refresh_if_stale)
             except Exception as e:
                 print(f"[rag-refresh] 后台刷新异常: {e}")
-            await asyncio.sleep(6 * 3600)
+            # 失败（Milvus 还没起来、embedding 抖动）等 10 分钟再试；
+            # 成功才睡到下一个周期——否则一次启动期失败就要等 24 小时才重试
+            await asyncio.sleep(600 if not ok else config.RAG_FULL_REBUILD_HOURS * 3600)
 
     asyncio.create_task(loop())
 
@@ -61,9 +70,56 @@ class ChatRequest(BaseModel):
     image: str = ""  # 可选：data:image/<type>;base64,...（视觉模型用，不落历史）
 
 
+class RagIndexRequest(BaseModel):
+    productId: int
+
+
+def _is_private_ip(ip: str) -> bool:
+    """内网/回环地址判定（未配置 RAG_INDEX_TOKEN 时用它兜底放行）。"""
+    if not ip:
+        return False
+    if ip in ("::1", "localhost"):
+        return True
+    if ip.startswith("127.") or ip.startswith("10.") or ip.startswith("192.168."):
+        return True
+    if ip.startswith("172."):
+        try:
+            return 16 <= int(ip.split(".")[1]) <= 31
+        except (IndexError, ValueError):
+            return False
+    return False
+
+
+def _index_auth_ok(request: Request) -> bool:
+    """增量索引接口鉴权。
+
+    - 配了 RAG_INDEX_TOKEN：必须带对（8082 发布到宿主机，这接口不能裸奔）；
+    - 没配：只放行内网来源，保证本地开发不用配密钥也能联调。
+    """
+    token = config.RAG_INDEX_TOKEN
+    if token:
+        return hmac.compare_digest(request.headers.get("x-rag-index-token", ""), token)
+    return _is_private_ip(_client_ip(request))
+
+
+@app.post("/api/rag/index")
+async def rag_index(req: RagIndexRequest, request: Request):
+    """单商品增量索引：后端 RocketMQ 消费者命中事件后调用（docs/rag-event-index-v1.md §5.1）。
+
+    只收单个 productId，不提供全量入口，避免被刷爆免费 embedding 额度。
+    """
+    if not _index_auth_ok(request):
+        return JSONResponse(status_code=401, content={"code": 401, "message": "无权限访问"})
+    result = await asyncio.to_thread(rag.index_product, req.productId)
+    if result.get("error"):
+        # 5xx 让后端的消费者重试；成功/跳过一律 200，避免无意义重试把消息打进 DLQ
+        return JSONResponse(status_code=503, content={"code": 503, "message": result["error"]})
+    return {"code": 200, "data": result}
+
+
 @app.get("/health")
 async def health():
-    return {"status": "ok", "model": config.LLM_MODEL}
+    return {"status": "ok", "model": config.LLM_MODEL, "rag": rag.index_stats()}
 
 
 @app.get("/api/usage")

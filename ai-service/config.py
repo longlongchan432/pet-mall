@@ -55,5 +55,11 @@ MILVUS_HOST = os.environ.get("MILVUS_HOST", "milvus-standalone")
 MILVUS_PORT = int(os.environ.get("MILVUS_PORT", "19530"))
 RAG_COLLECTION = os.environ.get("RAG_COLLECTION", "petmall_rag_v1")
 
+# 全量重建间隔（小时）。增量索引已由 RocketMQ 事件驱动（docs/rag-event-index-v1.md），
+# 全量重建退居「兜底」角色——只用来补漏掉的事件，所以从 6 小时降到 24 小时。
+RAG_FULL_REBUILD_HOURS = float(os.environ.get("RAG_FULL_REBUILD_HOURS", "24"))
+# 后端调 /api/rag/index 的共享密钥。为空时该接口只放行内网来源（本地开发直连场景）
+RAG_INDEX_TOKEN = os.environ.get("RAG_INDEX_TOKEN", "")
+
 # 每个身份（登录用户 / 未登录 IP）每天允许的对话轮数
 AI_RATE_LIMIT_DAILY = int(os.environ.get("AI_RATE_LIMIT_DAILY", "50"))

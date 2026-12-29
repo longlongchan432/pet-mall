@@ -51,6 +51,50 @@
 
 ---
 
+## 6. 商品/评价变更 → AI 知识库增量索引（RocketMQ 事件驱动） — ✅ 完成（2026-12-29）
+
+> 设计文档：[`docs/rag-event-index-v1.md`](rag-event-index-v1.md)（含实测数据与踩坑）
+> 背景：RAG 原来只在启动 + 每 6 小时全量重建（`ai-service/main.py`、`ai-service/rag.py#refresh_if_stale`），
+> 新上架商品 / 新审核通过的评价最长 6 小时检索不到；且每次全量把 278 条 chunk 全部重新 embedding。
+
+- [x] 后端引入 RocketMQ 客户端（原生 `rocketmq-client:5.3.2`，不用 starter——自动装配连不上会拖死启动），
+      topic `PETMALL_RAG_INDEX`，key = productId
+- [x] 本地与容器**共用同一份 name-server**（`192.168.100.129:9876;192.168.100.132:9876`），本机不装 MQ；
+      集群不可达时只 warn 降级 + 60s 自动重连，不阻断后端启动（已用一次性容器实测）
+- [x] 发布点复用现有 `invalidate("product")` 的位置：`ProductServiceImpl` 增/改/上下架/删 4 处
+- [x] 发布点补评价侧：`ReviewController` 自动审核发布 + 管理员通过/拒绝/删除 4 处
+- [x] 发送时机放在事务提交后（`TransactionSynchronization#afterCommit`），避免回滚后索引已更新
+- [x] 后端消费者 `RagMqClient` → 调 AI 新增的 `POST /api/rag/index`（Python 不直连 RocketMQ，理由见文档 §2）
+- [x] AI 侧增量接口：按 productId 重建该商品的 chunk 集，`delete(product_id==X)` + 重新 embedding + insert
+- [x] 增量接口鉴权（`RAG_INDEX_TOKEN`，无 token 返回 401）；商品下架/删除时只删不建
+      （`/product/public/{id}` 不按状态过滤，自己判 `status!=1`）
+- [x] 全量重建保留但降频为 24h（`RAG_FULL_REBUILD_HOURS` 可调），失败 10 分钟重试
+- [x] 失败链路：RocketMQ 重试 → `%DLQ%`；非法消息体直接 ACK 不进 DLQ；观测积压 `mqadmin consumerProgress`
+- [x] 回归单测 113 条全绿（104 原有 + 9 新增）
+- [x] 虚拟机 `docker compose up -d --build petmall-backend petmall-ai` 部署完成
+- [x] 端到端：改描述 → 8 秒内 `rag_search` 命中（0.8778）；下架 → 8 秒内不再召回；
+      停 AI 改商品 166ms 成功、恢复后自动补消费（0.9218）
+- [x] 评价侧端到端：已完成订单提交评价（自动审核发布）→ 8 秒内 `doc_id=r-186` 进 Milvus、检索 0.7854；
+      管理员删除 → 8 秒内该 doc_id 消失（测完已清理，不留测试评价）
+
+## 7. 定时扫表 → RocketMQ 延时消息（三条链路） — 📋 待开始（2026-12-29）
+
+> 只在第 6 项跑通、RocketMQ 接入链路稳定之后再动；这三条都碰资金/库存，**扫表兜底不能删，只能降频**。
+
+- [ ] **订单超时取消**：`OrderServiceImpl#cancelTimeoutOrders`（每 60s 扫 `status=0` 且超 30 分钟）
+      → 下单后投 30min 延时消息，消费端复用现成的 `cancelIfUnpaid`（条件更新，幂等已在）
+- [ ] **支付/充值查单补偿**：`OrderServiceImpl#reconcilePendingAlipayOrders`（每 30s 扫最近 2 小时）、
+      `RechargeServiceImpl#reconcilePendingRecharges` → 支付单创建后投 30s/1m/2m/5m/10m 退避重试
+- [ ] **物流 5 节点推进**：`LogisticsServiceImpl#advanceTraces`（每 30min 一条全局 UPDATE）
+      → 发货建单时投 5 条定时消息，逐节点推进并投下一条
+- [ ] 三条各自的扫表任务降频（如 30min/10min）作为消息丢失的最终兜底
+- [ ] 队列积压 / 消费失败 / 延时精度（误差 < 5s）三项验收
+- [ ] 明确不做：评价审核（纯 CPU 规则、毫秒级，异步化只会多一个"审核中"状态）、
+      缓存失效（缓存本体在 Redis，一次 invalidate 全局生效，无广播需求）、
+      短信验证码（用户同步等码）、AI 对话（SSE 请求-响应型）
+
+---
+
 ## 已完成（不再列）
 
 容器化部署六容器、路线 B 数据迁移、支付四问题修复、AI 限流与用量、评价审核、cpolar 域名自动跟随、JWT 安全修复、秒杀 P1/P2/P3、支付宝 return-url 修复。
