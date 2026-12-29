@@ -59,6 +59,15 @@ public class UnionpayGateway {
     @Value("${unionpay.notify-url:}")
     private String notifyUrl;
 
+    /**
+     * cpolar 免费版域名会变，回调地址要跟着换（见 CpolarNotifyUpdater）。
+     * 之前只有支付宝跟着更新，银联一直用 .env 里的旧域名 → 回调查无此地址（404），
+     * 付款成功后订单只能靠前端轮询兜底，表现就是"付了钱半天不显示已支付"。
+     */
+    public void setNotifyUrl(String notifyUrl) {
+        this.notifyUrl = notifyUrl;
+    }
+
     private PrivateKey privateKey;
     private String certId;
     private PublicKey unionpayPublicKey;

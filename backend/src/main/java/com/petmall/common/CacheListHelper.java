@@ -10,6 +10,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -108,6 +110,26 @@ public class CacheListHelper {
         } catch (Exception e) {
             log.debug("列表缓存失效失败 scope={}: {}", scope, e.getMessage());
         }
+    }
+
+    /**
+     * 事务提交后再失效。服务层改完数据通常还在事务里，若在这里立即删缓存，
+     * 并发读可能在提交前又把旧数据回填，缓存就带着旧状态再活 5 分钟
+     * （表现就是"付了款刷新还是待支付"）。放在 afterCommit 里删，读到的必然是提交后的数据。
+     * 无事务时立即失效。
+     */
+    public void invalidateAfterCommit(String scope) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    invalidate(scope);
+                }
+            });
+            return;
+        }
+        invalidate(scope);
     }
 
     /** 参数规范化：按 key 排序后拼接，MD5 作为 key 的一部分。 */

@@ -68,6 +68,9 @@ class OrderServiceImplTest {
     /** 站内信是旁路：这里给个 mock，验证业务不受影响（发不发通知另有测试） */
     @Mock
     private com.petmall.service.NotifyService notifyService;
+    /** 列表缓存也是旁路：状态变更后只负责失效，不参与业务结果 */
+    @Mock
+    private com.petmall.common.CacheListHelper cacheListHelper;
 
     @InjectMocks
     private OrderServiceImpl orderService;

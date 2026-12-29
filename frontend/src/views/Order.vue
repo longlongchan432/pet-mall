@@ -189,10 +189,10 @@ export default {
             this.passwordDialogVisible = true
           } else if (this.paymentMethod === 1) {
             // 支付宝沙箱：新窗口打开收银台
-            await this.openAlipay(res.data.id)
+            await this.openAlipay(res.data.id, res.data.orderNo)
           } else if (this.paymentMethod === 5) {
             // 银联测试环境：新窗口打开银联收银台
-            await this.openUnionpay(res.data.id)
+            await this.openUnionpay(res.data.id, res.data.orderNo)
           } else {
             // 其他支付方式，直接支付
             await this.doPay()
@@ -205,7 +205,7 @@ export default {
       }
     },
     // 支付宝沙箱：后端返回自动提交表单，新窗口打开收银台
-    async openAlipay(orderId) {
+    async openAlipay(orderId, orderNo) {
       try {
         const res = await api.post(`/pay/alipay/${orderId}`)
         if (res.code === 200 && res.data) {
@@ -217,15 +217,16 @@ export default {
           w.document.open()
           w.document.write(res.data)
           w.document.close()
-          this.$message.info('已打开支付宝沙箱收银台，付款后回订单页刷新')
-          this.$router.push('/order-list')
+          this.$message.info('已打开支付宝沙箱收银台，付款后会自动更新订单状态')
+          // 带着订单号回列表页：收银台在新窗口，列表页要盯着这一单自动刷新
+          this.$router.push({ path: '/order-list', query: { payOrderNo: orderNo } })
         }
       } catch (e) {
         this.$message.error(e.message || '发起支付宝支付失败')
       }
     },
-    // 银联测试环境：后端返回自动提交表单，新窗口打开银联收银台
-    async openUnionpay(orderId) {
+    // 银联测试环境：后端返回自动提交表单
+    async openUnionpay(orderId, orderNo) {
       try {
         const res = await api.post(`/pay/unionpay/${orderId}`)
         if (res.code === 200 && res.data) {
@@ -237,8 +238,8 @@ export default {
           w.document.open()
           w.document.write(res.data)
           w.document.close()
-          this.$message.info('已打开银联测试收银台，付款后回订单页刷新')
-          this.$router.push('/order-list')
+          this.$message.info('已打开银联测试收银台，付款后会自动更新订单状态')
+          this.$router.push({ path: '/order-list', query: { payOrderNo: orderNo } })
         }
       } catch (e) {
         this.$message.error(e.message || '发起银联支付失败')

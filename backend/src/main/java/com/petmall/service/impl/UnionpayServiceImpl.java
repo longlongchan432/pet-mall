@@ -32,6 +32,7 @@ public class UnionpayServiceImpl implements UnionpayService {
     @Autowired private PaymentMapper paymentMapper;
     @Autowired private PaymentAnomalyMapper anomalyMapper;
     @Autowired private com.petmall.service.NotifyService notifyService;
+    @Autowired private com.petmall.common.CacheListHelper cacheListHelper;
 
     @Override
     public String buildPayForm(Long orderId, Long userId) throws Exception {
@@ -111,6 +112,8 @@ public class UnionpayServiceImpl implements UnionpayService {
         log.info("银联支付成功 orderNo={} queryId={} amount={}", orderNo, queryId, amount);
         // 通知商家有新订单待发货（与余额/支付宝两条链路保持一致）
         notifyService.publish(com.petmall.notify.NotifyType.ORDER_PAID_TO_MERCHANT, "order", order.getId());
+        // 与支付宝同一条纪律：入账后清订单列表缓存，否则刷新还是"待支付"
+        cacheListHelper.invalidateAfterCommit("order");
         return UnionpayPayResult.PAID;
     }
 

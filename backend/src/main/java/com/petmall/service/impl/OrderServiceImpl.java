@@ -112,7 +112,9 @@ public class OrderServiceImpl implements OrderService {
         long remindDelay = Math.max(60L, payTimeoutMinutes * 60L - 600L);
         notifyService.publishDelay(com.petmall.notify.NotifyType.ORDER_PAY_REMIND, "order",
                 order.getId(), remindDelay, "ORDER_PAY_REMIND:" + order.getId());
-
+        // 新订单要立刻出现在"我的订单"里；库存变了，商品列表的库存也不能再是旧值
+        cacheListHelper.invalidateAfterCommit("order");
+        cacheListHelper.invalidateAfterCommit("product");
         return order;
     }
 
@@ -260,6 +262,8 @@ public class OrderServiceImpl implements OrderService {
         }
         // 通知商家有新订单待发货（afterCommit 才发，回滚不会误通知）
         notifyService.publish(com.petmall.notify.NotifyType.ORDER_PAID_TO_MERCHANT, "order", orderId);
+        // 状态从待支付变待发货，订单列表缓存必须失效（否则刷新还是"待支付 + 支付按钮"）
+        cacheListHelper.invalidateAfterCommit("order");
         return true;
     }
 
@@ -335,6 +339,8 @@ public class OrderServiceImpl implements OrderService {
         }
         log.info("支付宝支付成功 orderNo={} tradeNo={} amount={}", orderNo, tradeNo, amount);
         notifyService.publish(com.petmall.notify.NotifyType.ORDER_PAID_TO_MERCHANT, "order", order.getId());
+        // 回调/查单入账后必须清列表缓存，否则用户付完款刷新还是"待支付 + 支付按钮"
+        cacheListHelper.invalidateAfterCommit("order");
         return AlipayPayResult.PAID;
     }
 
@@ -404,8 +410,13 @@ public class OrderServiceImpl implements OrderService {
                 productMapper.update(product);
             }
         }
-        
-        return orderMapper.update(order) > 0;
+
+        boolean ok = orderMapper.update(order) > 0;
+        if (ok) {
+            cacheListHelper.invalidateAfterCommit("order");
+            cacheListHelper.invalidateAfterCommit("product");   // 销量变了，商品列表按销量排序要跟着变
+        }
+        return ok;
     }
 
     @Override
@@ -423,6 +434,8 @@ public class OrderServiceImpl implements OrderService {
         }
         // 通知商家：这单不用发了
         notifyService.publish(com.petmall.notify.NotifyType.ORDER_CANCELLED_TO_MERCHANT, "order", orderId);
+        cacheListHelper.invalidateAfterCommit("order");
+        cacheListHelper.invalidateAfterCommit("product");   // 库存回补了，商品列表不能还显示售罄
         return true;
     }
 
@@ -514,6 +527,10 @@ public class OrderServiceImpl implements OrderService {
             // 通知买家：订单已因超时取消（afterCommit 才发）
             notifyService.publish(com.petmall.notify.NotifyType.ORDER_TIMEOUT_CANCELLED, "order", id);
         }
+        if (cancelled > 0) {
+            cacheListHelper.invalidateAfterCommit("order");   // 定时任务改了状态，列表不能还挂在待支付
+            cacheListHelper.invalidateAfterCommit("product"); // 库存回补
+        }
         return cancelled;
     }
 
@@ -530,6 +547,7 @@ public class OrderServiceImpl implements OrderService {
         if (ok) {
             // 通知商家来处理退款（afterCommit）
             notifyService.publish(com.petmall.notify.NotifyType.REFUND_APPLIED, "order", orderId);
+            cacheListHelper.invalidateAfterCommit("order");   // 3→5，列表要显示"退款中"
         }
         return ok;
     }
@@ -596,6 +614,9 @@ public class OrderServiceImpl implements OrderService {
         }
         // 通知买家退款结果（同意→已退回 / 拒绝→未通过），消费端按最新状态生成文案
         notifyService.publish(com.petmall.notify.NotifyType.REFUND_FINISHED, "order", orderId);
+        // 退款结果改的是买家侧的订单状态（5→6 或 5→3），列表缓存必须跟着失效；同意时还回补了库存
+        cacheListHelper.invalidateAfterCommit("order");
+        cacheListHelper.invalidateAfterCommit("product");
         return true;
     }
 }

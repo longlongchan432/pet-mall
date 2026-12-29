@@ -37,6 +37,9 @@ public class CpolarNotifyUpdater {
     @Autowired
     private AlipayProperties alipayProperties;
 
+    @Autowired
+    private com.petmall.pay.UnionpayGateway unionpayGateway;
+
     @Value("${alipay.cpolar-log:/var/log/cpolar/access.log}")
     private String logPath;
 
@@ -45,19 +48,28 @@ public class CpolarNotifyUpdater {
 
     @Scheduled(initialDelay = 15_000L, fixedDelay = 30_000L)
     public void refresh() {
-        // 没配支付宝就不需要跟踪域名
-        if (!alipayProperties.isReady() && lastApplied == null) {
+        // 两个渠道都没配就不需要跟踪域名
+        boolean alipayReady = alipayProperties.isReady();
+        boolean unionpayReady = unionpayGateway != null && unionpayGateway.isReady();
+        if (!alipayReady && !unionpayReady && lastApplied == null) {
             return;
         }
         String url = readCurrentUrl();
-        log.info("cpolar 域名检查: path={} url={} lastApplied={}", logPath, url, lastApplied);
+        // 每 30 秒一条 info 太吵，且会淹没真正的支付日志（排查"付款不生效"时很碍事）
+        log.debug("cpolar 域名检查: path={} url={} lastApplied={}", logPath, url, lastApplied);
         if (url == null || url.equals(lastApplied)) {
             return;
         }
-        String notify = url.endsWith("/") ? url + "api/pay/alipay/notify" : url + "/api/pay/alipay/notify";
-        alipayProperties.setNotifyUrl(notify);
+        String base = url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
+        if (alipayReady) {
+            alipayProperties.setNotifyUrl(base + "/api/pay/alipay/notify");
+        }
+        if (unionpayReady) {
+            // 银联的 backUrl 同样是在下单时写死的，不跟着换就会打到旧隧道（旧域名已 404）
+            unionpayGateway.setNotifyUrl(base + "/api/pay/unionpay/notify");
+        }
         lastApplied = url;
-        log.info("cpolar 域名已更新: notify_url -> {}", notify);
+        log.info("cpolar 域名已更新: alipay={} unionpay={}", alipayReady, unionpayReady);
     }
 
     /** 从日志最后一条 NewTunnel 消息里取 URL；文件不存在/格式不对返回 null。 */

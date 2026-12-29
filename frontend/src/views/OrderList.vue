@@ -203,6 +203,10 @@ export default {
     this.loadOrders()
     this.loadUserBalance()
     this.loadMyReviewed()
+    // 从下单页发起支付宝/银联时，收银台在新窗口，这里要盯着那一单自动刷新，
+    // 否则用户付完款回来看到还是"待支付 + 支付按钮"
+    const payOrderNo = this.$route.query.payOrderNo
+    if (payOrderNo) this.pollPayStatus(payOrderNo)
   },
   methods: {
     // 拉取我已提交的评价，构建「订单+商品」索引（评价是否已提交只能由服务端说了算）
@@ -398,6 +402,8 @@ export default {
           if (r.code === 200 && r.data && r.data.paid) {
             clearInterval(timer)
             this.$message.success('支付成功')
+            // 已确认支付，去掉 URL 上的待查订单号，刷新页面不会再白轮询一轮
+            if (this.$route.query.payOrderNo) this.$router.replace({ path: '/order-list' })
             this.loadOrders()
             this.loadUserBalance()
           }
