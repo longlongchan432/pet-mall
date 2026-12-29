@@ -4,6 +4,7 @@
   GET    /health              健康检查
   POST   /api/rag/index       单商品增量索引（后端 RocketMQ 消费者调用，docs/rag-event-index-v1.md）
   GET    /api/usage            AI 用量统计（管理员）
+  GET    /api/ai/usage/mine    我自己的 AI 额度与最近 7 天用量（登录用户）
   POST   /api/chat/stream     SSE 流式对话（body: {session_id, message, token?}）
   GET    /api/chat/history    回放某会话历史（过滤内部附注）
   GET    /api/memory/list     当前用户长期记忆
@@ -27,6 +28,7 @@ from sse_starlette.sse import EventSourceResponse
 import config
 import image_card
 import memory
+import notify
 import ratelimit
 import rag
 from agent import run_agent
@@ -168,6 +170,25 @@ async def health():
             "image_cards": image_card.stats()}
 
 
+@app.get("/api/ai/usage/mine")
+async def my_ai_usage(days: int = 7, authorization: str = Header(default=None)):
+    """我自己的 AI 额度视图（docs/in-site-notification-v1.md §1.5）。
+
+    仅登录用户可查：token 解析不出 userId 一律 401。
+    只读自己的 `u{userId}` 计数，看不到别人的用量。
+    """
+    token = (authorization or "").removeprefix("Bearer ").strip()
+    if not token:
+        return {"code": 401, "message": "请先登录"}
+    try:
+        user_id = await resolve_user_id(token)
+    except Exception:
+        user_id = None
+    if not user_id:
+        return {"code": 401, "message": "登录已过期，请重新登录"}
+    return {"code": 200, "data": ratelimit.my_usage(user_id, days)}
+
+
 @app.get("/api/usage")
 async def usage_stats(days: int = 1, authorization: str = Header(default=None)):
     """管理员看板：最近 N 天 AI 用量（按身份聚合）。"""
@@ -214,6 +235,9 @@ async def chat_stream(req: ChatRequest, request: Request):
     # 每日对话限流：按登录用户或 IP 计数；Redis 故障会在 ratelimit 内部降级放行
     client_ip = _client_ip(request)
     allowed, used, limit = ratelimit.check_and_incr(user_id, client_ip)
+    # 额度提醒（docs/in-site-notification-v1.md §1.5）：到 80% / 用尽各发一次站内信。
+    # 放在限流之后、回答之前，超时 3s；失败只记日志，绝不影响本次对话。
+    await notify.notify_quota(user_id, used, limit)
     if not allowed:
         msg = (
             f"今天的 AI 对话次数已用完（{used}/{limit}）。"

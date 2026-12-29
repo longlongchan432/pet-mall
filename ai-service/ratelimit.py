@@ -127,6 +127,31 @@ def today_usage(days=1):
     return out
 
 
+def my_usage(user_id, days: int = 7) -> dict:
+    """用户自己的额度视图（docs/in-site-notification-v1.md §1.5）。
+
+    与 `today_usage`（管理员看全站）严格分开：这里只读 `u{user_id}` 这一个身份，
+    看不到别人的用量。Redis 不可用时返回上限与 0，不报错。
+    """
+    limit = config.AI_RATE_LIMIT_DAILY
+    out = {"limit": limit, "used": 0, "remaining": limit, "days": []}
+    r = _redis()
+    if r is None or not user_id:
+        return out
+    who = f"u{user_id}"
+    try:
+        out["used"] = int(r.get(f"{config.REDIS_PREFIX}limit:{who}:{_today()}") or 0)
+        out["remaining"] = max(0, limit - out["used"])
+        for d in range(max(1, min(int(days or 7), 30))):
+            day = (dt.datetime.now() - dt.timedelta(days=d)).strftime("%Y%m%d")
+            chats = r.hget(f"{config.REDIS_PREFIX}usage:{day}", who) or 0
+            toks = r.hget(f"{config.REDIS_PREFIX}tokens:{day}", who) or 0
+            out["days"].append({"day": day, "chats": int(chats), "estTokens": int(toks)})
+    except Exception as e:
+        log.warning("个人用量查询失败: %s", e)
+    return out
+
+
 def reset_for_test():
     """仅供自检：重置连接状态。"""
     global _client, _failed

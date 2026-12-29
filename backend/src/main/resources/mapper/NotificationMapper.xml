@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.petmall.mapper.NotificationMapper">
+    <resultMap id="BaseResultMap" type="com.petmall.entity.Notification">
+        <id column="id" property="id"/>
+        <result column="user_id" property="userId"/>
+        <result column="type" property="type"/>
+        <result column="title" property="title"/>
+        <result column="content" property="content"/>
+        <result column="biz_type" property="bizType"/>
+        <result column="biz_id" property="bizId"/>
+        <result column="event_id" property="eventId"/>
+        <result column="is_read" property="isRead"/>
+        <result column="read_at" property="readAt"/>
+        <result column="create_time" property="createTime"/>
+    </resultMap>
+
+    <!-- 幂等写入：唯一键 (event_id, user_id) 冲突时静默忽略，返回 0 -->
+    <insert id="insertIgnore" parameterType="com.petmall.entity.Notification" useGeneratedKeys="true" keyProperty="id">
+        INSERT IGNORE INTO notification
+            (user_id, type, title, content, biz_type, biz_id, event_id, is_read, create_time)
+        VALUES
+            (#{userId}, #{type}, #{title}, #{content}, #{bizType}, #{bizId}, #{eventId}, 0, NOW())
+    </insert>
+
+    <select id="selectPage" resultMap="BaseResultMap">
+        SELECT * FROM notification
+        WHERE user_id = #{userId}
+        <if test="onlyUnread">AND is_read = 0</if>
+        ORDER BY create_time DESC, id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <select id="countByUser" resultType="int">
+        SELECT COUNT(*) FROM notification
+        WHERE user_id = #{userId}
+        <if test="onlyUnread">AND is_read = 0</if>
+    </select>
+
+    <select id="countUnread" resultType="int">
+        SELECT COUNT(*) FROM notification WHERE user_id = #{userId} AND is_read = 0
+    </select>
+
+    <!-- WHERE 带 user_id：A 用户传别人的 id 改不动，天然防越权 -->
+    <update id="markRead">
+        UPDATE notification SET is_read = 1, read_at = NOW()
+        WHERE id = #{id} AND user_id = #{userId} AND is_read = 0
+    </update>
+
+    <update id="markAllRead">
+        UPDATE notification SET is_read = 1, read_at = NOW()
+        WHERE user_id = #{userId} AND is_read = 0
+    </update>
+</mapper>

@@ -100,6 +100,8 @@ services:
       # ⚠️ 容器里必须用 AI 服务名，不能是 application.yml 默认的 127.0.0.1（那是容器自己）
       AI_INDEX_URL: ${AI_INDEX_URL:-http://petmall-ai:8082/api/rag/index}
       RAG_INDEX_TOKEN: ${RAG_INDEX_TOKEN:-}
+      # 站内信内部写入口的共享密钥（AI 服务发额度提醒时带）；空值则只放行内网来源
+      NOTIFY_INTERNAL_TOKEN: ${NOTIFY_INTERNAL_TOKEN:-}
     volumes:
       # 银联证书只读挂进来（证书不入库，宿主机 /opt/pet-mall/certs/unionpay）
       - /opt/pet-mall/certs/unionpay:/opt/pet-mall/certs/unionpay:ro
@@ -131,6 +133,8 @@ services:
       DASHSCOPE_EMBED_KEY: ${DASHSCOPE_EMBED_KEY:-}
       # 增量索引接口的共享密钥（后端调 /api/rag/index 时带）；空值则只放行内网来源
       RAG_INDEX_TOKEN: ${RAG_INDEX_TOKEN:-}
+      # 站内信内部写入口的密钥（AI 发额度提醒时带）；两端必须一致
+      NOTIFY_INTERNAL_TOKEN: ${NOTIFY_INTERNAL_TOKEN:-}
       # 全量重建退居兜底：增量事件已能保证秒级入库，这里只补漏（默认 24 小时）
       RAG_FULL_REBUILD_HOURS: ${RAG_FULL_REBUILD_HOURS:-24}
       DASHSCOPE_EMBED_BASE: ${DASHSCOPE_EMBED_BASE:-https://api.siliconflow.cn/v1}

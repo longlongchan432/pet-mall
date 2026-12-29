@@ -549,13 +549,14 @@ AI 服务采用三重防编造机制：
 │   └── 启动六个petmall前缀的容器.txt
 ├── sql/
 │   └── pet_mall.sql      # 建表 + 种子数据（含秒杀与支付异常表）
-├── docs/                 # 设计与排障文档（29 篇，设计过程完整可追溯；含 TODO.md 与 perf/ 下 5 篇）
+├── docs/                 # 设计与排障文档（30 篇，设计过程完整可追溯；含 TODO.md 与 perf/ 下 5 篇）
 │   ├── seckill-design-v1.md              # 秒杀架构设计 + 压测门禁 + 技术决策 QA
 │   ├── docker-deploy-ubuntu-v1.md        # 容器化部署与排障（25 条坑）
 │   ├── unionpay-v1.md                    # 银联支付接入与真实付款验证
 │   ├── list-pagination-cache-v1.md       # SQL分页 + Redis缓存 + 锁防击穿
 │   ├── longterm-memory-milvus-v1.md      # 长期记忆 Redis热缓存 + Milvus永久存档
 │   ├── rag-event-index-v1.md             # RocketMQ 事件驱动的 RAG 增量索引
+│   ├── in-site-notification-v1.md        # 站内信：事件驱动通知（调研 + 设计）
 │   ├── visual-product-match-v1.md        # 以图找同款（v1，失败案例见 §7）
 │   ├── visual-product-match-v2.md        # 以图找同款 v2：视觉特征卡 + 向量召回
 │   ├── logistics-v1.md                   # 模拟物流系统

@@ -31,6 +31,7 @@ public class UnionpayServiceImpl implements UnionpayService {
     @Autowired private OrderMapper orderMapper;
     @Autowired private PaymentMapper paymentMapper;
     @Autowired private PaymentAnomalyMapper anomalyMapper;
+    @Autowired private com.petmall.service.NotifyService notifyService;
 
     @Override
     public String buildPayForm(Long orderId, Long userId) throws Exception {
@@ -108,6 +109,8 @@ public class UnionpayServiceImpl implements UnionpayService {
             throw new RuntimeException("订单状态已变更，请人工核对 orderNo=" + orderNo);
         }
         log.info("银联支付成功 orderNo={} queryId={} amount={}", orderNo, queryId, amount);
+        // 通知商家有新订单待发货（与余额/支付宝两条链路保持一致）
+        notifyService.publish(com.petmall.notify.NotifyType.ORDER_PAID_TO_MERCHANT, "order", order.getId());
         return UnionpayPayResult.PAID;
     }
 

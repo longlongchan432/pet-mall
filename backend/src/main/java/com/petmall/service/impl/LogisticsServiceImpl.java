@@ -37,6 +37,7 @@ public class LogisticsServiceImpl implements LogisticsService {
     private static final String[] STAGES = {"已揽收", "已发出", "已到达", "正在派送", "已签收"};
 
     @Autowired private LogisticsMapper mapper;
+    @Autowired private com.petmall.service.NotifyService notifyService;
 
     @Override
     public String validateTrackingNo(String companyCode, String trackingNo) {
@@ -178,8 +179,20 @@ public class LogisticsServiceImpl implements LogisticsService {
     @Override
     @Scheduled(initialDelay = 60_000L, fixedDelay = 30 * 60_000L)
     public int advanceTraces() {
-        int n = mapper.advanceTraces(new Date());
+        Date now = new Date();
+        // 必须先查：advanceTraces 一执行，status 就被改成 1，再也分不清哪些是本次签收的
+        List<Long> arriving = null;
+        try {
+            arriving = mapper.selectArrivingOrderIds(now);
+        } catch (Exception e) {
+            log.warn("查询即将签收的订单失败（不影响轨迹推进）: {}", e.getMessage());
+        }
+        int n = mapper.advanceTraces(now);
         if (n > 0) log.info("物流轨迹推进 {} 个节点", n);
+        for (Long orderId : arriving == null ? Collections.<Long>emptyList() : arriving) {
+            // 消费端会再校验订单仍是"待收货"，重复推进也只发一次（唯一键）
+            notifyService.publish(com.petmall.notify.NotifyType.ORDER_SIGNED, "order", orderId);
+        }
         return n;
     }
 }

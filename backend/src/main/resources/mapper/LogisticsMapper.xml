@@ -56,6 +56,16 @@
         WHERE status = 0 AND node_time &lt;= #{now}
     </update>
 
+    <!-- 本次推进中会落地"最后一跳（签收）"的订单：必须在 advanceTraces 之前查 -->
+    <select id="selectArrivingOrderIds" resultType="java.lang.Long">
+        SELECT DISTINCT r.order_id
+        FROM logistics_trace t
+        JOIN logistics_record r ON r.id = t.record_id
+        WHERE t.status = 0
+          AND t.node_time &lt;= #{now}
+          AND t.seq = (SELECT MAX(t2.seq) FROM logistics_trace t2 WHERE t2.record_id = t.record_id)
+    </select>
+
     <update id="signFinalTrace">
         UPDATE logistics_trace SET status = 1, node_time = #{now}
         WHERE record_id = #{recordId} AND seq = 4

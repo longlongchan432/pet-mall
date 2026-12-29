@@ -50,6 +50,8 @@ public class OrderServiceImpl implements OrderService {
     private com.petmall.service.CouponService couponService;
     @Autowired
     private AlipayGateway alipayGateway;
+    @Autowired
+    private com.petmall.service.NotifyService notifyService;
 
     // 待支付订单超时时间（分钟），可用 application.yml 的 order.pay.timeout-minutes 调整
     @Value("${order.pay.timeout-minutes:30}")
@@ -105,6 +107,11 @@ public class OrderServiceImpl implements OrderService {
         if (order.getActivityId() == null) {
             cartMapper.deleteByUserId(order.getUserId());
         }
+
+        // 待支付提醒：延时到"超时前 10 分钟"（delay 事件不回滚，所以不注册 afterCommit）
+        long remindDelay = Math.max(60L, payTimeoutMinutes * 60L - 600L);
+        notifyService.publishDelay(com.petmall.notify.NotifyType.ORDER_PAY_REMIND, "order",
+                order.getId(), remindDelay, "ORDER_PAY_REMIND:" + order.getId());
 
         return order;
     }
@@ -251,6 +258,8 @@ public class OrderServiceImpl implements OrderService {
         if (pendingAlipay) {
             alipayGateway.close(order.getOrderNo());
         }
+        // 通知商家有新订单待发货（afterCommit 才发，回滚不会误通知）
+        notifyService.publish(com.petmall.notify.NotifyType.ORDER_PAID_TO_MERCHANT, "order", orderId);
         return true;
     }
 
@@ -325,6 +334,7 @@ public class OrderServiceImpl implements OrderService {
             throw new RuntimeException("订单状态已变更，请人工核对 orderNo=" + orderNo);
         }
         log.info("支付宝支付成功 orderNo={} tradeNo={} amount={}", orderNo, tradeNo, amount);
+        notifyService.publish(com.petmall.notify.NotifyType.ORDER_PAID_TO_MERCHANT, "order", order.getId());
         return AlipayPayResult.PAID;
     }
 
@@ -366,7 +376,10 @@ public class OrderServiceImpl implements OrderService {
         order.setShipTime(new Date());
         order.setUpdateTime(new Date());
         boolean ok = orderMapper.updateLogistics(orderId, logisticsNo, logisticsCompany) > 0;
-        if (ok) cacheListHelper.invalidate("order");
+        if (ok) {
+            cacheListHelper.invalidate("order");
+            notifyService.publish(com.petmall.notify.NotifyType.ORDER_SHIPPED, "order", orderId);
+        }
         return ok;
     }
 
@@ -408,6 +421,8 @@ public class OrderServiceImpl implements OrderService {
         for (OrderItem item : items) {
             productMapper.updateStock(item.getProductId(), item.getQuantity());
         }
+        // 通知商家：这单不用发了
+        notifyService.publish(com.petmall.notify.NotifyType.ORDER_CANCELLED_TO_MERCHANT, "order", orderId);
         return true;
     }
 
@@ -496,6 +511,8 @@ public class OrderServiceImpl implements OrderService {
                 }
             }
             cancelled++;
+            // 通知买家：订单已因超时取消（afterCommit 才发）
+            notifyService.publish(com.petmall.notify.NotifyType.ORDER_TIMEOUT_CANCELLED, "order", id);
         }
         return cancelled;
     }
@@ -509,7 +526,12 @@ public class OrderServiceImpl implements OrderService {
         }
         order.setStatus(5); // 退款中
         order.setUpdateTime(new Date());
-        return orderMapper.update(order) > 0;
+        boolean ok = orderMapper.update(order) > 0;
+        if (ok) {
+            // 通知商家来处理退款（afterCommit）
+            notifyService.publish(com.petmall.notify.NotifyType.REFUND_APPLIED, "order", orderId);
+        }
+        return ok;
     }
 
     @Override
@@ -572,6 +594,8 @@ public class OrderServiceImpl implements OrderService {
             order.setUpdateTime(new Date());
             orderMapper.update(order);
         }
+        // 通知买家退款结果（同意→已退回 / 拒绝→未通过），消费端按最新状态生成文案
+        notifyService.publish(com.petmall.notify.NotifyType.REFUND_FINISHED, "order", orderId);
         return true;
     }
 }

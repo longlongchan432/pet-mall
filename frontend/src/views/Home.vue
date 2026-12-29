@@ -42,6 +42,10 @@
           <div class="header-right">
             <el-button v-if="!userInfo" @click="$router.push('/login')">登录</el-button>
             <el-button v-if="!userInfo" @click="$router.push('/register')">注册</el-button>
+            <!-- 站内信：红点靠 30s 轮询未读数（不做 WebSocket，理由见 docs/in-site-notification-v1.md §10） -->
+            <el-badge v-if="userInfo" :value="unreadCount" :hidden="!unreadCount" :max="99" class="notify-badge">
+              <el-button icon="el-icon-bell" @click="$router.push('/notifications')">消息</el-button>
+            </el-badge>
             <el-badge v-if="userInfo" :value="cartCount" class="cart-badge">
               <el-button icon="el-icon-shopping-cart-full" @click="$router.push('/cart')">购物车</el-button>
             </el-badge>
@@ -74,6 +78,8 @@ export default {
   data() {
     return {
       cartCount: 0,
+      unreadCount: 0,
+      notifyTimer: null,
       activeMenu: 'home',
       searchKeyword: ''
     }
@@ -86,8 +92,17 @@ export default {
   mounted() {
     if (this.userInfo) {
       this.loadCartCount()
+      this.loadUnreadCount()
+      // 30s 轮询未读数：进页面就能看到红点，不用守长连接
+      this.notifyTimer = setInterval(this.loadUnreadCount, 30000)
     }
     this.updateActiveMenu()
+  },
+  beforeDestroy() {
+    if (this.notifyTimer) {
+      clearInterval(this.notifyTimer)
+      this.notifyTimer = null
+    }
   },
   watch: {
     '$route'(to) {
@@ -151,8 +166,21 @@ export default {
         }
       }
     },
-    async loadCartCount() {
+    // 未读消息数：只读一个数字，失败静默（有红点就行，不能因为轮询失败弹窗）
+    async loadUnreadCount() {
+      const token = this.$store.state.user.token
+      if (!token) return
       try {
+        const resp = await fetch('/api/notification/unread-count', {
+          headers: { Authorization: 'Bearer ' + token }
+        })
+        const data = await resp.json()
+        if (data.code === 200) {
+          this.unreadCount = (data.data && data.data.unread) || 0
+        }
+      } catch (e) { /* 静默 */ }
+    },
+    async loadCartCount() {      try {
         const res = await api.get('/cart/list')
         if (res.code === 200) {
           this.cartCount = res.data.length

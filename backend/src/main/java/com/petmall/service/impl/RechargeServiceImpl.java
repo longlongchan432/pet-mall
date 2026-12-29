@@ -42,6 +42,7 @@ public class RechargeServiceImpl implements RechargeService {
     @Autowired private PaymentAnomalyMapper anomalyMapper;
     @Autowired private AlipayGateway alipayGateway;
     @Autowired private AlipayProperties alipayProperties;
+    @Autowired private com.petmall.service.NotifyService notifyService;
 
     @Value("${recharge.max-amount:5000}")
     private BigDecimal maxAmount;
@@ -117,6 +118,8 @@ public class RechargeServiceImpl implements RechargeService {
             return AlipayPayResult.ANOMALY;
         }
         log.info("充值到账成功 rechargeNo={} tradeNo={} amount={}", rechargeNo, tradeNo, amount);
+        // 通知买家：钱到账了（afterCommit；写失败只 WARN，不影响入账）
+        notifyService.publish(com.petmall.notify.NotifyType.RECHARGE_SUCCESS, "recharge", record.getId());
         return AlipayPayResult.PAID;
     }
 

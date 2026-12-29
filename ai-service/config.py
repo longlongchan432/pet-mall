@@ -75,3 +75,7 @@ VISUAL_CONFIDENT_SCORE = float(os.environ.get("VISUAL_CONFIDENT_SCORE", "0.9"))
 
 # 每个身份（登录用户 / 未登录 IP）每天允许的对话轮数
 AI_RATE_LIMIT_DAILY = int(os.environ.get("AI_RATE_LIMIT_DAILY", "50"))
+# 额度预警比例（docs/in-site-notification-v1.md §1.5）：用到 80% 就提醒一次
+AI_QUOTA_WARN_RATIO = float(os.environ.get("AI_QUOTA_WARN_RATIO", "0.8"))
+# 调后端 /notification/internal 的共享密钥；为空时后端只放行内网来源
+NOTIFY_INTERNAL_TOKEN = os.environ.get("NOTIFY_INTERNAL_TOKEN", "")

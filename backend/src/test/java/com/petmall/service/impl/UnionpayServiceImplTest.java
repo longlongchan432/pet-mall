@@ -26,6 +26,8 @@ class UnionpayServiceImplTest {
     @Mock private OrderMapper orderMapper;
     @Mock private PaymentMapper paymentMapper;
     @Mock private PaymentAnomalyMapper anomalyMapper;
+    /** 站内信旁路：mock，避免银联入账依赖通知链路 */
+    @Mock private com.petmall.service.NotifyService notifyService;
     @InjectMocks private UnionpayServiceImpl service;
 
     private Order paidOrder() {

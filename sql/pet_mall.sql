@@ -334,6 +334,32 @@ CREATE TABLE `payment_anomaly` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 --
+-- Table structure for table `notification`
+--
+
+DROP TABLE IF EXISTS `notification`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `notification` (
+  `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL COMMENT '接收人（商家也是 user）',
+  `type` varchar(32) NOT NULL COMMENT 'ORDER_PAID_TO_MERCHANT 等事件类型',
+  `title` varchar(100) NOT NULL,
+  `content` varchar(500) NOT NULL,
+  `biz_type` varchar(16) DEFAULT NULL COMMENT 'order/review/recharge',
+  `biz_id` bigint DEFAULT NULL COMMENT '点进去跳转用',
+  `event_id` varchar(64) NOT NULL COMMENT '幂等键：类型:业务ID（AI额度带日期）',
+  `is_read` tinyint NOT NULL DEFAULT '0',
+  `read_at` datetime DEFAULT NULL,
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_event_user` (`event_id`,`user_id`),
+  KEY `idx_user_read_time` (`user_id`,`is_read`,`create_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='站内信（docs/in-site-notification-v1.md）';
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+
+--
 -- Dumping data for table `payment_anomaly`
 --
 

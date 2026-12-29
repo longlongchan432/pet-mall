@@ -44,6 +44,9 @@ class RechargeServiceImplTest {
         ReflectionTestUtils.setField(service, "alipayGateway", gateway);
         ReflectionTestUtils.setField(service, "alipayProperties", props);
         ReflectionTestUtils.setField(service, "maxAmount", new BigDecimal("5000"));
+        // 站内信旁路：mock 即可（到账逻辑不应依赖通知是否写成功）
+        ReflectionTestUtils.setField(service, "notifyService",
+                mock(com.petmall.service.NotifyService.class));
     }
 
     private RechargeRecord record(String status, String amount, String tradeNo) {

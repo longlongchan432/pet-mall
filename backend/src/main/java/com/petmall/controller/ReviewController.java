@@ -27,6 +27,7 @@ import java.util.Map;
 public class ReviewController {
     @Autowired private CacheListHelper cacheListHelper;
     @Autowired private RagEventPublisher ragEventPublisher;
+    @Autowired private com.petmall.service.NotifyService notifyService;
     @Autowired
     private ReviewMapper reviewMapper;
     @Autowired
@@ -222,6 +223,8 @@ public class ReviewController {
             cacheListHelper.invalidate("review");   // 评价列表缓存失效
             cacheListHelper.invalidate("product");  // 商品卡片评价数变了
             if (target != null) ragEventPublisher.publishReview(target.getProductId());
+            // 通知作者：评价通过（没收到消息用户不知道要不要改）
+            notifyService.publish(com.petmall.notify.NotifyType.REVIEW_AUDITED, "review", id);
             return Result.success("评价审核通过");
         }
         return Result.error("审核失败");
@@ -246,6 +249,7 @@ public class ReviewController {
             cacheListHelper.invalidate("product");
             // 拒绝后评价正文不该再出现在语义检索里 → 同样触发该商品重建
             if (target != null) ragEventPublisher.publishReview(target.getProductId());
+            notifyService.publish(com.petmall.notify.NotifyType.REVIEW_AUDITED, "review", id);
             return Result.success("评价已拒绝");
         }
         return Result.error("操作失败，评价不存在");

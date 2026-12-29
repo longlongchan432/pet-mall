@@ -704,6 +704,75 @@ def test_history_image_reupload():
     print("PASS: 会话图 data URL 由服务端转存 OSS(scene=chat)，失败降级为空串")
 
 
+def test_ai_quota_notice():
+    """§1.5：额度提醒的阈值与幂等（纯函数 + 假 HTTP，不烧 token）。"""
+    import sys
+    import types
+
+    import notify
+
+    # 阈值矩阵：limit=50 时 80% = 40
+    assert notify.quota_event(39, 50) is None, "未到 80% 不该提醒"
+    assert notify.quota_event(40, 50) == notify.WARNING, "恰好 80% 应预警"
+    assert notify.quota_event(41, 50) == notify.WARNING, "80%~99% 每轮都算预警，靠幂等键去重"
+    assert notify.quota_event(49, 50) == notify.WARNING
+    assert notify.quota_event(50, 50) == notify.EXHAUSTED, "用尽优先于预警"
+    assert notify.quota_event(51, 50) == notify.EXHAUSTED, "被拒后继续请求仍是已用尽"
+    assert notify.quota_event(0, 0) is None, "limit 非法不发"
+
+    posted = {}
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"code": 200, "data": "已写入"}
+
+    class FakeClient:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, json=None, headers=None, **kw):
+            posted["url"] = url
+            posted["json"] = json
+            posted["headers"] = headers
+            return FakeResp()
+
+    old = sys.modules.get("httpx")
+    sys.modules["httpx"] = types.SimpleNamespace(AsyncClient=FakeClient)
+    old_token = config.NOTIFY_INTERNAL_TOKEN
+    config.NOTIFY_INTERNAL_TOKEN = "unit-test-token"
+    try:
+        r = asyncio.run(notify.notify_quota(12, 39, 50))
+        assert r is None and "url" not in posted, "未到阈值不该发请求"
+
+        r = asyncio.run(notify.notify_quota(12, 40, 50))
+        assert r and r["type"] == notify.WARNING and r["sent"], r
+        assert posted["url"].endswith("/notification/internal"), posted["url"]
+        assert posted["headers"].get("X-Notify-Token") == "unit-test-token", "内部接口要带密钥"
+        body = posted["json"]
+        assert body["userId"] == 12 and body["type"] == notify.WARNING
+        assert body["eventId"].startswith("AI_QUOTA_WARNING:12:"), f"幂等键必须带日期: {body['eventId']}"
+        assert len(body["eventId"].split(":")) == 3, "event_id 形如 类型:uid:日期"
+        assert "40/50" in body["content"], body["content"]
+
+        r = asyncio.run(notify.notify_quota(None, 40, 50))
+        assert r is None, "未登录（无 userId）不应写站内信"
+    finally:
+        config.NOTIFY_INTERNAL_TOKEN = old_token
+        if old is None:
+            sys.modules.pop("httpx", None)
+        else:
+            sys.modules["httpx"] = old
+    print("PASS: AI 额度提醒阈值矩阵 + 幂等键带日期 + 未登录不发 + 内部密钥")
+
+
 if __name__ == "__main__":
     # 自测绝不写真实 Milvus 事实集合：禁用永久存档，只测 Redis 热路径
     import fact_store
@@ -713,6 +782,7 @@ if __name__ == "__main__":
     test_visual_search_tool()
     test_image_inline()
     test_history_image_reupload()
+    test_ai_quota_notice()
     test_visual_inspect_tool()
     test_compact_product()
     test_tool_calling_loop()

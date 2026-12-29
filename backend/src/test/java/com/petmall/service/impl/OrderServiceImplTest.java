@@ -65,6 +65,9 @@ class OrderServiceImplTest {
     private PaymentAnomalyMapper anomalyMapper;
     @Mock
     private AlipayProperties alipayProperties;
+    /** 站内信是旁路：这里给个 mock，验证业务不受影响（发不发通知另有测试） */
+    @Mock
+    private com.petmall.service.NotifyService notifyService;
 
     @InjectMocks
     private OrderServiceImpl orderService;
