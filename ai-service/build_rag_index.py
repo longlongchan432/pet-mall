@@ -71,6 +71,34 @@ def build_chunks(products):
     return chunks
 
 
+def build_image_chunks(products, cache=None):
+    """商品图的视觉特征卡 chunk（docs/visual-product-match-v2.md §5.1）。
+
+    `i-{pid}` + `source=image` + `text=card_to_text(卡)`。
+    同一张图被多个商品复用时只标注一次（按 URL 缓存），失败的商品直接跳过、不阻断建库。
+    """
+    import image_card
+
+    cache = image_card.load_cache() if cache is None else cache
+    chunks, described = [], 0
+    for p in products:
+        pid = p.get("id")
+        img = (p.get("image") or "").strip()
+        if not pid or not img.startswith(("http://", "https://")):
+            continue
+        card = image_card.describe_with_cache(img, cache)
+        if card is None:
+            continue
+        described += 1
+        chunks.append({
+            "doc_id": f"i-{pid}", "product_id": int(pid), "source": "image",
+            "text": image_card.card_to_text(card)[:2000],
+            "product_name": (p.get("name") or "").strip(), "rating": 0,
+        })
+    print(f"图片特征卡: {described} 个商品有卡，共 {len(chunks)} 个 image chunk（缓存 {len(cache)} 张图）", flush=True)
+    return chunks
+
+
 def write_milvus(chunks, collection_name=None):
     """批量 embedding + 写入 Milvus collection。
 
@@ -130,7 +158,11 @@ def main():
     print("拉取评价 + 组装 chunks...")
     chunks = build_chunks(products)
     n_product = sum(1 for c in chunks if c["source"] == "product")
-    print(f"chunks: {len(chunks)}（商品描述 {n_product} / 评价 {len(chunks) - n_product}）")
+    n_review = sum(1 for c in chunks if c["source"] == "review")
+    print("生成图片特征卡...")
+    chunks += build_image_chunks(products)
+    n_image = sum(1 for c in chunks if c["source"] == "image")
+    print(f"chunks: {len(chunks)}（商品描述 {n_product} / 评价 {n_review} / 图片特征卡 {n_image}）")
 
     if DRY_RUN:
         print("[dry-run] 跳过 embedding 和 Milvus 写入")

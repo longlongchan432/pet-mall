@@ -243,13 +243,48 @@ def test_visual_compare_tool():
     src = open("agent.py", encoding="utf-8").read()
     assert "pool_ids = {c[\"id\"] for c in candidates}" in src, "缺少候选ID白名单校验"
     assert "compare_product_images" in src, "agent 未接入视觉对比分支"
-    assert "用户发图想找图中同款" in src, "prompt 缺少视觉找同款流程"
+    assert "用户发了图片并且想找货" in src, "prompt 缺少视觉找货流程"
     print("PASS: 视觉对比只重排候选（ID白名单）+ prompt流程已接入")
+
+
+def test_visual_search_tool():
+    """v2：视觉特征卡召回工具（docs/visual-product-match-v2.md）。
+
+    验三件事：工具声明存在且枚举闭集、agent 接了本地分支、
+    card_to_text 对用户侧/商品侧输出同一种格式（这是两侧可比的前提）。
+    """
+    import image_card
+
+    names = {t["function"]["name"] for t in mall_tools.TOOL_SCHEMAS}
+    assert "visual_search" in names, "缺少 visual_search 工具声明"
+    schema = next(t["function"] for t in mall_tools.TOOL_SCHEMAS
+                  if t["function"]["name"] == "visual_search")
+    props = schema["parameters"]["properties"]
+    assert "is_product_shot" in props, "缺少 is_product_shot（无关图短路依赖它）"
+    assert props["category"]["enum"] == image_card.CARD_ENUMS["category"], "工具枚举与 image_card 不同源"
+
+    src = open("agent.py", encoding="utf-8").read()
+    assert "_visual_search" in src and 'name == "visual_search"' in src, "agent 未接入 visual_search 分支"
+    assert "是不是商品照" not in src.split("SYSTEM_PROMPT")[1][:200], "规则 13 不应再拦发图场景"
+    # 回归门禁（173 案例）：检索不能被 is_product_shot 提前拦掉，只允许在高分时照常命中
+    vis = src.split("async def _visual_search")[1].split("def collect(")[0]
+    assert "search_images_by_card" in vis, "缺视觉召回调用"
+    assert "config.VISUAL_CONFIDENT_SCORE" in vis, "缺相似度确信线：无关图判断只能靠分数兜底"
+    assert vis.index("search_images_by_card") < vis.index("is_product_shot"), \
+        "必须先检索再用 is_product_shot 弱化候选，否则又回到 v1 的入口拒答"
+
+    # 两侧必须拼出同一种文本（同一个函数、同一套枚举）
+    card = {"category": "图文素材", "colors": ["白", "粉"], "material": "布料",
+            "subject": "动漫角色", "style": "动漫插画", "scene": "纯色背景", "text_on_image": "无"}
+    assert image_card.card_to_text(card) == image_card.card_to_text(dict(card)), "拼接不稳定"
+    assert "【图片特征】品类:图文素材" in image_card.card_to_text(card)
+    assert image_card.normalize_card({"category": "瞎写", "colors": ["紫色"]})["category"] == "其他"
+    print("PASS: visual_search 声明/分支/特征卡文本一致")
 
 
 def test_tool_schemas_valid():
     # recommend_products / save_memory / forget_memory 由 agent 编排层本地执行（不走 HTTP）
-    LOCAL_TOOLS = {"recommend_products", "save_memory", "forget_memory", "create_order_draft", "rag_search", "compare_product_images", "inspect_product_image"}
+    LOCAL_TOOLS = {"recommend_products", "save_memory", "forget_memory", "create_order_draft", "rag_search", "compare_product_images", "inspect_product_image", "visual_search"}
     names = {t["function"]["name"] for t in mall_tools.TOOL_SCHEMAS}
     impls = set(mall_tools.build_tool_map("fake-token").keys())
     # 声明 = 实现集合 ∪ 本地工具
@@ -580,6 +615,7 @@ if __name__ == "__main__":
     fact_store._disabled = True
     test_tool_schemas_valid()
     test_visual_compare_tool()
+    test_visual_search_tool()
     test_visual_inspect_tool()
     test_compact_product()
     test_tool_calling_loop()

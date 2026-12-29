@@ -19,8 +19,11 @@ MALL_API_BASE = os.environ.get("MALL_API_BASE", "http://localhost:8080/api")
 
 # 多轮对话保留的历史消息条数（节省 token）
 MAX_HISTORY = 10
-# Agent 单次任务最多调用工具的轮数（防止死循环烧钱）
-MAX_TOOL_ROUNDS = 5
+# Agent 单次任务最多调用工具的轮数（防止死循环烧钱）。
+# 取 7 是因为「以图找同款」走完设计流程要 6~7 轮：search_products(可选) → visual_search
+# → compare_product_images → get_product_detail → get_my_pet_profile → recommend_products
+# → 最终回答；仍是 5 时实测会出现"工具都用完了、还没轮到写回答"的兜底话术。
+MAX_TOOL_ROUNDS = 7
 
 # 记忆层（L1 会话 + L2 用户长期记忆）落地文件，docs/ai-memory-v1.md
 MEMORY_FILE = os.environ.get("MEMORY_FILE", str(Path(__file__).parent / "data" / "memory.json"))
@@ -60,6 +63,15 @@ RAG_COLLECTION = os.environ.get("RAG_COLLECTION", "petmall_rag_v1")
 RAG_FULL_REBUILD_HOURS = float(os.environ.get("RAG_FULL_REBUILD_HOURS", "24"))
 # 后端调 /api/rag/index 的共享密钥。为空时该接口只放行内网来源（本地开发直连场景）
 RAG_INDEX_TOKEN = os.environ.get("RAG_INDEX_TOKEN", "")
+
+# 视觉特征卡 + 以图找同款（docs/visual-product-match-v2.md）
+# 商品图 → 结构化特征卡的缓存：全量重建每 24h 跑一次，靠缓存避免重复调视觉模型
+IMAGE_CARD_CACHE = os.environ.get("IMAGE_CARD_CACHE",
+                                  str(Path(__file__).parent / "data" / "image_cards.json"))
+VISUAL_SEARCH_TOP_K = int(os.environ.get("VISUAL_SEARCH_TOP_K", "8"))
+# 特征卡相似度「确信线」：高于它就算模型判成"不是商品照"也必须当命中
+# （实测同图不同标注的结果稳定在 0.95+，0.9 留出安全余量）
+VISUAL_CONFIDENT_SCORE = float(os.environ.get("VISUAL_CONFIDENT_SCORE", "0.9"))
 
 # 每个身份（登录用户 / 未登录 IP）每天允许的对话轮数
 AI_RATE_LIMIT_DAILY = int(os.environ.get("AI_RATE_LIMIT_DAILY", "50"))

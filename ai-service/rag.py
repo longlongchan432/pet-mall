@@ -20,6 +20,7 @@ _milvus_failed = False
 # §12 蓝绿切换：当前生效的 collection 名（启动时从本地文件恢复）
 _active_collection = None
 _refreshing = False
+_image_chunks = None   # 最近一次全量重建写入的 source=image chunk 数（/health 观测用）
 from pathlib import Path
 _ACTIVE_FILE = Path(__file__).parent / "data" / "rag_active.txt"   # /app/data 已在 compose 挂载卷
 
@@ -160,7 +161,7 @@ def refresh_if_stale(force: bool = False) -> bool:
 
     返回是否完成刷新。正在刷新时直接跳过（防重叠）；失败时旧集合继续服务。
     """
-    global _refreshing
+    global _refreshing, _image_chunks
     if _refreshing and not force:
         log.info("RAG 刷新正在进行，跳过本次触发")
         return False
@@ -174,6 +175,13 @@ def refresh_if_stale(force: bool = False) -> bool:
         import build_rag_index as builder
         products = builder.fetch_products()
         chunks = builder.build_chunks(products)
+        # 商品图的视觉特征卡（i-{pid} / source=image），失败不影响文字 chunk 建库
+        try:
+            image_chunks = builder.build_image_chunks(products)
+            chunks += image_chunks
+            _image_chunks = len(image_chunks)
+        except Exception as e:
+            log.warning("图片特征卡构建跳过: %s", str(e)[:200])
         if not chunks:
             log.warning("RAG 刷新：无有效数据，跳过")
             return False
@@ -268,6 +276,11 @@ def index_product(product_id: int) -> dict:
 
     import build_rag_index as builder
     chunks = builder.build_chunks([detail])          # 商品描述 + 该商品全部已通过评价
+    try:
+        # 商品图的视觉特征卡（i-{pid}）；图 URL 没变就命中缓存，不会重复调视觉模型
+        chunks += builder.build_image_chunks([detail])
+    except Exception as e:
+        log.warning("增量索引：图片特征卡跳过 productId=%s: %s", pid, str(e)[:160])
     if not chunks:
         col.delete(f"product_id == {pid}")
         col.flush()
@@ -306,7 +319,54 @@ def index_stats() -> dict:
         "collection": current_collection(),
         "last_index_at": _last_index_at,
         "refreshing": _refreshing,
+        "image_chunks": _image_chunks,   # 最近一次全量重建的 source=image 条数
     }
+
+
+def search_images_by_card(card: dict, top_k: int = 8) -> dict:
+    """以图找同款：把特征卡拼成文本做向量检索，只查 source=image 的 chunk。
+
+    返回 {query_text, matches:[{productId, score, card_text, productName}]} 或 {error}。
+    不抛异常（与 rag_search 同风格），由上层决定降级。
+    """
+    import image_card
+
+    top_k = max(1, min(int(top_k or 8), 12))
+    text = image_card.card_to_text(card)
+    if not config.DASHSCOPE_EMBED_KEY:
+        return {"error": "视觉检索未配置（缺少 embedding key）"}
+
+    vecs = embed([text])
+    if not vecs:
+        return {"error": "向量化失败（额度或网络）"}
+
+    col = _milvus_collection()
+    if col is None:
+        return {"error": "知识库暂不可用"}
+
+    try:
+        col.load()
+        res = col.search(
+            data=[vecs[0]],
+            anns_field="embedding",
+            param={"metric_type": "COSINE", "params": {"nprobe": 8}},
+            limit=top_k,
+            expr="source == 'image'",          # 只比对商品图特征卡，不混入描述/评价
+            output_fields=["product_id", "product_name", "text"],
+        )
+        matches = []
+        for hit in res[0]:
+            e = hit.entity
+            matches.append({
+                "productId": e.get("product_id"),
+                "productName": e.get("product_name"),
+                "score": round(float(hit.distance), 4),
+                "cardText": e.get("text"),
+            })
+        return {"queryText": text, "matches": matches}
+    except Exception as e:
+        log.warning("视觉检索失败: %s", str(e)[:200])
+        return {"error": "视觉检索失败，请稍后再试"}
 
 
 def health() -> dict:

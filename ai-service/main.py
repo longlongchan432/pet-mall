@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 import config
+import image_card
 import memory
 import ratelimit
 import rag
@@ -119,7 +120,8 @@ async def rag_index(req: RagIndexRequest, request: Request):
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "model": config.LLM_MODEL, "rag": rag.index_stats()}
+    return {"status": "ok", "model": config.LLM_MODEL, "rag": rag.index_stats(),
+            "image_cards": image_card.stats()}
 
 
 @app.get("/api/usage")

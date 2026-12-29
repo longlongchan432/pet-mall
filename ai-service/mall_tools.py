@@ -1,6 +1,7 @@
 """工具层：Agent 通过 Function Calling 调用的商城工具，底层 HTTP 调 Spring Boot 接口。"""
 import httpx
 from config import MALL_API_BASE
+from image_card import CARD_ENUMS as _CARD_ENUMS
 
 _TIMEOUT = httpx.Timeout(8.0)
 
@@ -778,6 +779,38 @@ TOOL_SCHEMAS = [
                     },
                 },
                 "required": ["product_ids"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "visual_search",
+            "description": (
+                "以图找同款的第一步（视觉召回）：用户发了图片、想找商城里的同款/相似商品时调用。"
+                "把你从图片里看到的特征按固定字段结构化填进来，系统会用这些特征去检索商品图特征库，"
+                "返回外观最接近的商品ID。**不依赖商品名**——商城里的商品名可能与图片内容毫无关系，"
+                "所以即使用文字搜不到、即使你觉得'这不像宠物用品'，也必须调用本工具。"
+                "拿到结果后再用 compare_product_images 精排，最后仍必须 recommend_products 定稿。"
+                "如果图片明显不是商品照（纯风景/表情包/聊天截图），把 is_product_shot 填 false。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {"type": "string", "enum": _CARD_ENUMS["category"],
+                                 "description": "图片主体属于哪一类"},
+                    "colors": {"type": "array", "items": {"type": "string", "enum": _CARD_ENUMS["colors"]},
+                               "description": "主色，1~3 个"},
+                    "material": {"type": "string", "enum": _CARD_ENUMS["material"]},
+                    "subject": {"type": "string", "enum": _CARD_ENUMS["subject"]},
+                    "style": {"type": "string", "enum": _CARD_ENUMS["style"]},
+                    "scene": {"type": "string", "enum": _CARD_ENUMS["scene"]},
+                    "text_on_image": {"type": "string", "description": "图上清晰可见的文字，没有填 无"},
+                    "is_product_shot": {"type": "boolean",
+                                        "description": "这张图看起来是不是商品照；不是就填 false"
+                                                       "（只影响是否做图片精排，不影响召回）"},
+                },
+                "required": ["category", "subject", "is_product_shot"],
             },
         },
     },
