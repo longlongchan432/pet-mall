@@ -609,6 +609,45 @@ def test_rag_degrade():
         rag._reset_for_test()
 
 
+def test_image_inline():
+    """用户图先内联成 base64：模型自己反复拉 OSS 图会 400 Failed to download images。"""
+    import sys
+    import types
+
+    class FakeResp:
+        status_code = 200
+        headers = {"content-type": "image/jpeg"}
+        content = b"\xff\xd8fake-jpeg"
+
+    class FakeClient:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url):
+            return FakeResp()
+
+    old = sys.modules.get("httpx")
+    sys.modules["httpx"] = types.SimpleNamespace(AsyncClient=FakeClient)
+    try:
+        out = asyncio.run(agent._inline_image("https://x.aliyuncs.com/upload/a.jpg"))
+        assert out.startswith("data:image/jpeg;base64,"), f"OSS 图未内联: {out[:40]}"
+        same = "data:image/png;base64,AAAA"
+        assert asyncio.run(agent._inline_image(same)) == same, "data URL 不该被二次处理"
+        assert asyncio.run(agent._inline_image("")) == "", "空图应原样返回"
+    finally:
+        if old is None:
+            sys.modules.pop("httpx", None)
+        else:
+            sys.modules["httpx"] = old
+    print("PASS: 用户图先内联成 base64，data URL/空值原样透传")
+
+
 if __name__ == "__main__":
     # 自测绝不写真实 Milvus 事实集合：禁用永久存档，只测 Redis 热路径
     import fact_store
@@ -616,6 +655,7 @@ if __name__ == "__main__":
     test_tool_schemas_valid()
     test_visual_compare_tool()
     test_visual_search_tool()
+    test_image_inline()
     test_visual_inspect_tool()
     test_compact_product()
     test_tool_calling_loop()

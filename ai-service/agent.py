@@ -7,6 +7,7 @@
 卡片只可能来自定稿工具（单品咨询走兜底匹配），模型无法把编造的 ID/价格塞进卡片。
 """
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -344,6 +345,35 @@ async def _build_order_draft(args: dict, tools: dict, pool: list) -> tuple:
     }, ensure_ascii=False), draft
 
 
+async def _inline_image(image: str) -> str:
+    """把 OSS 图片下载成 base64 data URL 再喂模型。
+
+    为什么不让模型自己去下：DeepSeek 每一轮请求都会重新拉一次图片地址，
+    实测同一个问题里第三次请求就返回 400 `Failed to download images`（我们无可重试），
+    表现为"召回完了、回答还没写就报错"。转成内联字节后只解析我们给的这一份。
+    失败/过大时原样返回 URL，退化成旧行为，不阻断对话。
+    """
+    if not image.startswith(("http://", "https://")):
+        return image
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
+            resp = await client.get(image)
+        if resp.status_code != 200:
+            return image
+        ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+        if ctype not in ("image/jpeg", "image/png", "image/webp"):
+            return image
+        data = resp.content
+        if len(data) > config.VISION_MAX_IMAGE_BYTES:
+            log.warning("图片过大（%d 字节），不内联，继续用 URL", len(data))
+            return image
+        return f"data:{ctype};base64,{base64.b64encode(data).decode()}"
+    except Exception as e:
+        log.warning("图片内联失败，回退原始 URL: %s", str(e)[:120])
+        return image
+
+
 async def run_agent(user_message: str, history: list, token: str = None,
                     facts: list = None, user_id=None, image_data_url: str = ""):
     """执行一次完整的 Agent 推理（每轮都走 stream=True 真流式）。
@@ -378,6 +408,8 @@ async def run_agent(user_message: str, history: list, token: str = None,
         )})
     # 视觉：本轮有图时改用 OpenAI 多模态 content 数组；无图时保持字符串（纯文本行为零变化）
     if image_data_url:
+        # 先内联成 base64：模型侧反复拉同一张 OSS 图会 400 Failed to download images
+        image_data_url = await _inline_image(image_data_url)
         user_content = [
             {"type": "text", "text": user_message},
             {"type": "image_url", "image_url": {"url": image_data_url, "detail": "low"}},

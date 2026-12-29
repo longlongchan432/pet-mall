@@ -72,6 +72,13 @@ API 名：deepseek-flash（DeepSeek-V4.1-Flash-1017）
 - `agent.py` 的 `_user_from_history()` 只取 `role/content`，**旧图不会进入模型上下文**——不浪费 token；
 - 上传 OSS 失败时退化成 data URL（本轮可见、刷新后无图），不阻断对话。
 
+**实现（2026-12-29 修正）**：前端现在走的是"先传 OSS 拿 URL"，于是**模型侧每轮都会自己去下载这张图**。
+实测同一个问题里第 3 次请求就报 `400 Failed to download images`（以图找同款要 5~7 轮，
+正好卡在召回想完之后、回答还没写的时刻，用户看到"AI 服务出错"）。
+现在 `agent.py` 的 `_inline_image()` 在进入模型前用 `httpx` 下载一次、转成 base64 data URL 再喂：
+模型只解析我们给的字节，不再依赖它那边的网络；下载失败或超过 1MB 时原样回退 URL，不阻断对话。
+历史里仍只存 OSS URL（几十字节），不受影响。
+
 ## 4. 前端改动（`AiChat.vue`）
 
 - 输入框旁加一个 📎 图片按钮（`accept="image/png,image/jpeg,image/webp"`）；
