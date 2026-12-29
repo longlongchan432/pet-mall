@@ -22,6 +22,13 @@
         SELECT * FROM order_item WHERE order_no = #{orderNo}
     </select>
 
+    <!-- 分页列表一次取完：避免每页 10 个订单各查一次（N+1） -->
+    <select id="selectByOrderIds" resultMap="BaseResultMap">
+        SELECT * FROM order_item WHERE order_id IN
+        <foreach collection="orderIds" item="oid" open="(" separator="," close=")">#{oid}</foreach>
+        ORDER BY id
+    </select>
+
     <insert id="insert" parameterType="com.petmall.entity.OrderItem" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO order_item (order_id, order_no, product_id, product_name, product_image, price, quantity, subtotal, create_time)
         VALUES (#{orderId}, #{orderNo}, #{productId}, #{productName}, #{productImage}, #{price}, #{quantity}, #{subtotal}, #{createTime})

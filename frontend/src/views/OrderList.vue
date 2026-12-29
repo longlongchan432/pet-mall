@@ -55,7 +55,8 @@
                   <el-button v-if="order.status === 0" @click="cancelOrder(order.id)">取消</el-button>
                   <el-button v-if="order.status === 2" type="success" @click="receiveOrder(order.id)">确认收货</el-button>
                   <el-button v-if="order.status === 2 || order.status === 3" @click="openTrack(order)">查看物流</el-button>
-                  <el-button v-if="order.status === 3" type="primary" plain :disabled="!hasUnreviewed(order)" @click="openOrderReview(order)">
+                  <!-- 没有商品项时不要显示"已全部评价"：那是把用户没评价的嘴堵上了 -->
+                  <el-button v-if="order.status === 3 && (order.orderItems || []).length" type="primary" plain :disabled="!hasUnreviewed(order)" @click="openOrderReview(order)">
                     {{ hasUnreviewed(order) ? '评价' : '已全部评价' }}
                   </el-button>
                   <el-button v-if="order.status === 3" type="warning" @click="refundOrder(order.id)">申请退款</el-button>

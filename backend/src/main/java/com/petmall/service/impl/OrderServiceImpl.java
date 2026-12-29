@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -157,11 +158,41 @@ public class OrderServiceImpl implements OrderService {
                 () -> {
                     List<Order> orders = orderMapper.selectUserPage(userId, status,
                             (pageNum - 1) * pageSize, pageSize);
+                    fillOrderItems(orders);
                     int total = orderMapper.countUserPage(userId, status);
                     Map<String, Object> data = new HashMap<>();
                     data.put("list", orders); data.put("total", total);
                     return data;
                 });
+    }
+
+    /**
+     * 给分页结果补上商品项。
+     *
+     * <p>分页 SQL 只查 order 表（不 join order_item，避免一对多把分页行数搞乱），
+     * 所以这里必须补——前端订单卡片要按商品渲染评价入口，少了 items 就会出现
+     * "一件没评价却显示已全部评价"（hasUnreviewed 对空数组恒为 false）。
+     */
+    private void fillOrderItems(List<Order> orders) {
+        if (orders == null || orders.isEmpty()) {
+            return;
+        }
+        List<Long> ids = new ArrayList<>();
+        for (Order o : orders) {
+            if (o.getId() != null) {
+                ids.add(o.getId());
+            }
+        }
+        if (ids.isEmpty()) {
+            return;
+        }
+        Map<Long, List<OrderItem>> grouped = new HashMap<>();
+        for (OrderItem item : orderItemMapper.selectByOrderIds(ids)) {
+            grouped.computeIfAbsent(item.getOrderId(), k -> new ArrayList<>()).add(item);
+        }
+        for (Order o : orders) {
+            o.setOrderItems(grouped.getOrDefault(o.getId(), new ArrayList<>()));
+        }
     }
 
     @Override
