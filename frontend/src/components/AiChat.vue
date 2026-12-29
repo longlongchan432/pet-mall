@@ -62,7 +62,10 @@
               </span>
             </div>
           </div>
-          <div v-if="m.image" class="ai-sent-image"><img :src="m.image" alt="用户发送的图片"/></div>
+          <div v-if="m.image" class="ai-sent-image">
+            <img v-if="!m.imageExpired" :src="m.image" alt="用户发送的图片" @error="onChatImageError(i)"/>
+            <div v-else class="ai-sent-image-ghost">图片已过期或不可用</div>
+          </div>
           <div v-if="m.content" class="ai-bubble" v-html="fmt(m.content)"></div>
           <div v-if="m.memory" class="ai-memory">🧠 {{ m.memory }}</div>
           <div v-if="m.products && m.products.length" class="ai-cards">
@@ -422,6 +425,11 @@ export default {
     onImgError(e) {
       e.target.style.visibility = 'hidden'
     },
+    // 会话图过期/加载失败：换成灰白占位（不能像商品卡那样藏起来，图是这条消息唯一的线索）
+    onChatImageError(i) {
+      const m = this.messages[i]
+      if (m) this.$set(m, 'imageExpired', true)
+    },
     ask(text) {
       this.input = text
       this.send()
@@ -465,7 +473,7 @@ export default {
             fd.append('file', blob, 'chat-image.jpg')
             try {
               const token = this.$store.state.user.token || ''
-              const resp = await fetch('/api/file/upload', {
+              const resp = await fetch('/api/file/upload?scene=chat', {
                 method: 'POST',
                 headers: token ? { 'Authorization': 'Bearer ' + token } : {},
                 body: fd
@@ -1049,5 +1057,13 @@ export default {
 .ai-sent-image img {
   max-width: 180px; max-height: 180px; border-radius: 10px;
   border: 1px solid rgba(0,0,0,.08);
+}
+/* 会话图在 OSS 已过期（30 天生命周期）或网络抖动时：占位与真图同尺寸，避免气泡跳动 */
+.ai-sent-image-ghost {
+  width: 120px; height: 120px; border-radius: 10px;
+  border: 1px dashed rgba(0,0,0,.12);
+  background: #f2f2f4; color: #9a9aa2;
+  display: flex; align-items: center; justify-content: center;
+  text-align: center; font-size: 12px; line-height: 1.4; padding: 0 10px;
 }
 </style>

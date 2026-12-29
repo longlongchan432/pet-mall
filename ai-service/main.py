@@ -12,6 +12,7 @@
   DELETE /api/sessions/{id}   物理删除某会话（校验归属）
 """
 import asyncio
+import base64
 import hmac
 import json
 import re
@@ -103,6 +104,49 @@ def _index_auth_ok(request: Request) -> bool:
     return _is_private_ip(_client_ip(request))
 
 
+async def _reupload_image(data_url: str) -> str:
+    """把前端上传失败时退化的 data URL 转存 OSS，返回公网 URL；失败返回空串。
+
+    为什么要这一步：`persist()` 会把 image 原样写进 Redis，而 data URL 动辄几百 KB，
+    直接违反「Redis 只存 URL」的约定（docs/ai-vision-v1.md §3.1）。
+    走内网的 `/file/upload?scene=chat`，让图片落 `chat/` 前缀（30 天生命周期,§3.2），
+    AI 服务不引 OSS SDK、不新增凭据。
+    转存失败不影响本轮回答——只是刷新后这条消息没有图，即设计里的 B 兜底。
+    """
+    try:
+        header, b64 = data_url.split(",", 1)
+        if "jpeg" in header or "jpg" in header:
+            mime, ext = "image/jpeg", "jpg"
+        elif "webp" in header:
+            mime, ext = "image/webp", "webp"
+        else:
+            mime, ext = "image/png", "png"
+        raw = base64.b64decode(b64)
+    except Exception as e:
+        print(f"[chat-image] data URL 解析失败，不写历史图: {e}")
+        return ""
+    if len(raw) > config.VISION_MAX_IMAGE_BYTES:
+        print(f"[chat-image] 图片过大（{len(raw)} 字节），不转存")
+        return ""
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
+            resp = await client.post(
+                config.MALL_API_BASE + "/file/upload?scene=chat",
+                files={"file": (f"chat.{ext}", raw, mime)},
+            )
+        body = resp.json()
+    except Exception as e:
+        print(f"[chat-image] 转存 OSS 失败，历史不留图: {str(e)[:160]}")
+        return ""
+    url = ((body or {}).get("data") or {}).get("url") or ""
+    if not url.startswith("http"):
+        print(f"[chat-image] 转存返回异常，历史不留图: {str(body)[:160]}")
+        return ""
+    print(f"[chat-image] 兜底转存成功 key={url.split('/')[-1]}")
+    return url
+
+
 @app.post("/api/rag/index")
 async def rag_index(req: RagIndexRequest, request: Request):
     """单商品增量索引：后端 RocketMQ 消费者命中事件后调用（docs/rag-event-index-v1.md §5.1）。
@@ -187,13 +231,22 @@ async def chat_stream(req: ChatRequest, request: Request):
         tool_trace = {}  # seq -> 工具事件（running 被 ok/error 覆盖），随回答一起落盘
         draft = None  # 本轮订单草稿，落盘后刷新页面卡片还在
         image_data_url = ""
+        history_image = ""  # 写进历史的那份 image：只允许 OSS URL 或空串（§3.1）
+
+        async def _history_image_value(image: str) -> str:
+            """写历史用的 image：OSS URL 原样返回、data URL 转存 OSS、空则空串。"""
+            if not image:
+                return ""
+            if image.startswith("data:"):
+                return await _reupload_image(image)
+            return image
 
         def persist(error_note=""):
             """落盘本轮对话。即使中途异常也要保存——否则用户消息和已收到的回答全丢。"""
             answer = "".join(answer_parts)
             user_msg = {"role": "user", "content": req.message}
-            if image_data_url:
-                user_msg["image"] = image_data_url
+            if history_image:
+                user_msg["image"] = history_image
             history.append(user_msg)
             history.append({
                 "role": "assistant",
@@ -262,10 +315,13 @@ async def chat_stream(req: ChatRequest, request: Request):
         except asyncio.CancelledError:
             raise
         except Exception as e:
+            history_image = await _history_image_value(image_data_url)
             persist(str(e)[:120])   # 异常也保存：用户消息 + 已收到的回答不丢
             yield {"event": "error", "data": f"AI 服务出错：{e}"}
             return
 
+        # 回答已经吐完，再来处理历史图：不占首字延迟预算（§3.1）
+        history_image = await _history_image_value(image_data_url)
         answer = persist()
         # 用量统计：token 为估算值（DeepSeek 不回传 usage），只作趋势参考
         ratelimit.record_tokens(user_id, client_ip, req.message, answer, len(tool_trace))

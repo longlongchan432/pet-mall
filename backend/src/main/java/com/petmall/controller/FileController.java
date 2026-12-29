@@ -33,10 +33,15 @@ public class FileController {
             new HashSet<>(Arrays.asList("png", "jpg", "jpeg", "gif", "webp", "bmp"));
 
     @PostMapping("/upload")
-    public Result<Map<String, String>> upload(@RequestParam("file") MultipartFile file) {
+    public Result<Map<String, String>> upload(@RequestParam("file") MultipartFile file,
+                                              @RequestParam(value = "scene", required = false,
+                                                      defaultValue = "product") String scene) {
         if (file.isEmpty()) {
             return Result.error("文件不能为空");
         }
+        // scene 决定图片寿命（docs/ai-vision-v1.md §3.2）：chat = 会话图，落 chat/ 前缀，OSS 30 天自动删；
+        // 其余一律按商品图落 upload/ 前缀，永久保留。
+        String prefix = "chat".equals(scene) ? ImageStore.PREFIX_CHAT : ImageStore.PREFIX_PRODUCT;
         String originalFilename = file.getOriginalFilename();
         int dot = originalFilename == null ? -1 : originalFilename.lastIndexOf(".");
         String extension = dot >= 0 ? originalFilename.substring(dot + 1).toLowerCase() : "";
@@ -54,7 +59,7 @@ public class FileController {
                 return Result.error("文件内容不是有效图片");
             }
 
-            String url = imageStore.save(file.getBytes(), extension);
+            String url = imageStore.save(file.getBytes(), extension, prefix);
 
             Map<String, String> data = new HashMap<>();
             data.put("url", url);

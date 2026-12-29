@@ -648,6 +648,62 @@ def test_image_inline():
     print("PASS: 用户图先内联成 base64，data URL/空值原样透传")
 
 
+def test_history_image_reupload():
+    """§3.1：前端上传失败（data URL）时，由 AI 服务转存 OSS 再写历史；失败则留空串。"""
+    import base64
+    import sys
+    import types
+
+    import main
+
+    posted = {}
+
+    class OkResp:
+        def json(self):
+            return {"code": 200, "data": {"url": "https://x.aliyuncs.com/chat/a.jpg"}}
+
+    class BadResp:
+        def json(self):
+            return {"code": 500, "message": "上传失败"}
+
+    class FakeClient:
+        def __init__(self, resp, **kw):
+            self._resp = resp
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, files=None, **kw):
+            posted["url"] = url
+            posted["files"] = files
+            return self._resp
+
+    def run_with(resp):
+        sys.modules["httpx"] = types.SimpleNamespace(
+            AsyncClient=lambda **kw: FakeClient(resp, **kw)
+        )
+        data = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8fake-jpeg").decode()
+        return asyncio.run(main._reupload_image(data))
+
+    old = sys.modules.get("httpx")
+    try:
+        url = run_with(OkResp())
+        assert url == "https://x.aliyuncs.com/chat/a.jpg", f"转存结果不对: {url}"
+        assert "scene=chat" in posted["url"], f"会话图必须落 chat 前缀: {posted['url']}"
+        assert posted["files"]["file"][0].endswith(".jpg"), posted["files"]
+
+        assert run_with(BadResp()) == "", "转存失败必须返回空串（B 兜底），不能让 base64 进 Redis"
+    finally:
+        if old is None:
+            sys.modules.pop("httpx", None)
+        else:
+            sys.modules["httpx"] = old
+    print("PASS: 会话图 data URL 由服务端转存 OSS(scene=chat)，失败降级为空串")
+
+
 if __name__ == "__main__":
     # 自测绝不写真实 Milvus 事实集合：禁用永久存档，只测 Redis 热路径
     import fact_store
@@ -656,6 +712,7 @@ if __name__ == "__main__":
     test_visual_compare_tool()
     test_visual_search_tool()
     test_image_inline()
+    test_history_image_reupload()
     test_visual_inspect_tool()
     test_compact_product()
     test_tool_calling_loop()

@@ -83,6 +83,39 @@ class ImageStoreTest {
         assertFalse(classExists("com.petmall.storage.SftpImageStore"), "sftp 实现应已删除");
     }
 
+    /** 会话图与商品图必须落不同前缀：前者靠 OSS 生命周期 30 天自动删，后者永久保留。 */
+    @Test
+    void 会话图落chat前缀商品图落upload前缀() throws Exception {
+        java.util.List<String> used = new java.util.ArrayList<>();
+        ImageStore fake = new ImageStore() {
+            @Override
+            public String save(byte[] data, String extension) throws IOException {
+                used.add(PREFIX_PRODUCT);
+                return "https://x/" + PREFIX_PRODUCT + "a.png";
+            }
+
+            @Override
+            public String save(byte[] data, String extension, String prefix) throws IOException {
+                used.add(prefix);
+                return "https://x/" + prefix + "a.png";
+            }
+        };
+        com.petmall.controller.FileController controller = new com.petmall.controller.FileController(fake);
+
+        // 最小合法 PNG 头（FileController 会校验文件头，不信任后缀）
+        byte[] png = new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0};
+
+        controller.upload(new org.springframework.mock.web.MockMultipartFile(
+                "file", "chat.png", "image/png", png), "chat");
+        controller.upload(new org.springframework.mock.web.MockMultipartFile(
+                "file", "goods.png", "image/png", png), "product");
+
+        assertEquals(java.util.Arrays.asList(ImageStore.PREFIX_CHAT, ImageStore.PREFIX_PRODUCT), used,
+                "scene 决定落盘前缀，传错前缀就等于会话图永不清理");
+        assertEquals("chat/", ImageStore.PREFIX_CHAT);
+        assertEquals("upload/", ImageStore.PREFIX_PRODUCT);
+    }
+
     private static boolean classExists(String name) {
         try {
             Class.forName(name);

@@ -22,6 +22,7 @@ import java.util.UUID;
  * 现在全站图片只有一个形态：`https://<bucket>.<endpoint>/upload/<uuid>.<ext>`。
  *
  * <p>object key 沿用 `upload/<uuid>.<ext>`，与历史相对路径同名结构，老图按同名 key 上传即可直接替换 URL。
+ * 会话图走 `chat/` 前缀，由 OSS 生命周期规则 30 天自动删除（docs/ai-vision-v1.md §3.2）。
  */
 @Component
 public class OssImageStore implements ImageStore {
@@ -62,10 +63,15 @@ public class OssImageStore implements ImageStore {
 
     @Override
     public String save(byte[] data, String extension) throws IOException {
+        return save(data, extension, PREFIX_PRODUCT);
+    }
+
+    @Override
+    public String save(byte[] data, String extension, String prefix) throws IOException {
         if (!configured) {
             throw new IOException("未配置阿里云 OSS 凭据，无法上传图片（需 ALIYUN_OSS_KEY_ID / ALIYUN_OSS_KEY_SECRET）");
         }
-        String key = "upload/" + UUID.randomUUID().toString() + "." + extension;
+        String key = prefix + UUID.randomUUID().toString() + "." + extension;
         OSS oss = null;
         try {
             oss = new OSSClientBuilder().build(endpoint, accessKeyId, accessKeySecret);
