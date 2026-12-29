@@ -66,10 +66,8 @@ services:
         condition: service_healthy
     environment:
       TZ: Asia/Shanghai
-      # 图片存阿里云 OSS（新图完整 URL；老图 /upload/xxx.png 仍走下面共享目录的 nginx）
-      # 要回滚到本地目录，改成 FILE_STORAGE_TYPE: local 即可，不用改代码
-      FILE_STORAGE_TYPE: oss
-      FILE_UPLOAD_PATH: /srv/petmall/upload/
+      # 图片统一存阿里云 OSS（2026-12-29 起唯一实现，local/sftp 已删除）
+      # AK/SK 从宿主机 .env 注入，不入库；缺失时只影响上传，不影响浏览/下单
       ALIYUN_OSS_ENDPOINT: ${ALIYUN_OSS_ENDPOINT:-https://oss-cn-beijing.aliyuncs.com}
       ALIYUN_OSS_BUCKET: ${ALIYUN_OSS_BUCKET:-java-aichenshilin}
       ALIYUN_OSS_KEY_ID: ${ALIYUN_OSS_KEY_ID:-}
@@ -103,7 +101,6 @@ services:
       AI_INDEX_URL: ${AI_INDEX_URL:-http://petmall-ai:8082/api/rag/index}
       RAG_INDEX_TOKEN: ${RAG_INDEX_TOKEN:-}
     volumes:
-      - /srv/petmall/upload:/srv/petmall/upload
       # 银联证书只读挂进来（证书不入库，宿主机 /opt/pet-mall/certs/unionpay）
       - /opt/pet-mall/certs/unionpay:/opt/pet-mall/certs/unionpay:ro
       # cpolar 日志只读挂进来，供 CpolarNotifyUpdater 自动跟踪域名变化
@@ -145,7 +142,7 @@ services:
     ports:
       - "8082:8082"
 
-  # ── 商城端（Vue2 构建 → nginx 托管，自带 /api、/ai、/upload）────────────
+  # ── 商城端（Vue2 构建 → nginx 托管，自带 /api、/ai）────────────────────
   petmall-web:
     build: ./frontend
     container_name: petmall-web
@@ -153,20 +150,16 @@ services:
     depends_on:
       - petmall-backend
       - petmall-ai
-    volumes:
-      - /srv/petmall/upload:/srv/petmall/upload:ro   # 只读挂进来自己发图，后端不背图片带宽
     ports:
       - "8081:80"
 
-  # ── 后台端（Vue2 构建 → nginx 托管，自带 /api、/upload）─────────────────
+  # ── 后台端（Vue2 构建 → nginx 托管，自带 /api、/ai）─────────────────────
   petmall-admin:
     build: ./admin
     container_name: petmall-admin
     restart: unless-stopped
     depends_on:
       - petmall-backend
-    volumes:
-      - /srv/petmall/upload:/srv/petmall/upload:ro
     ports:
       - "8083:80"
 

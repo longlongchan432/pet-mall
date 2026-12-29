@@ -6,7 +6,6 @@ import com.aliyun.oss.model.ObjectMetadata;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.PostConstruct;
@@ -15,16 +14,16 @@ import java.io.IOException;
 import java.util.UUID;
 
 /**
- * 图片存阿里云 OSS，返回完整 HTTPS URL。
+ * 图片统一存阿里云 OSS，返回完整 HTTPS URL。
  *
- * <p>前端所有图片组件都有 startsWith('http') 判断：完整 URL 直接显示，
- * 老数据的 /upload/xxx.png 仍走本地 nginx——新老共存，前端零改动（docs/oss-image-store-v1.md）。
+ * <p>2026-12-29 起是**唯一**实现：local（本机磁盘）和 sftp（写 Ubuntu 文件服务器）两套已删除。
+ * 原因是三条 URL 契约并存太乱（OSS 直链 / `/upload/` 相对路径 + nginx 直出 / 后端直出），
+ * 而且云端视觉模型取不到内网 `/upload/` 地址，会直接影响「以图找同款」。
+ * 现在全站图片只有一个形态：`https://<bucket>.<endpoint>/upload/<uuid>.<ext>`。
  *
- * <p>object key 用 upload/&lt;uuid&gt;.&lt;ext&gt;，与老相对路径同名结构，
- * 将来迁移老图可按同名 key 直接上传，不改 DB 文件名。
+ * <p>object key 沿用 `upload/<uuid>.<ext>`，与历史相对路径同名结构，老图按同名 key 上传即可直接替换 URL。
  */
 @Component
-@ConditionalOnProperty(name = "file.storage.type", havingValue = "oss")
 public class OssImageStore implements ImageStore {
     private static final Logger log = LoggerFactory.getLogger(OssImageStore.class);
 
@@ -39,22 +38,33 @@ public class OssImageStore implements ImageStore {
     @Value("${file.oss.url-prefix}")
     private String urlPrefix;
 
-    /** 配置错了要在启动时炸，而不是等商户点上传才发现。 */
+    /** 凭据是否齐全。缺失时只降级「上传」这一个动作，不能让整个后端起不来。 */
+    private boolean configured;
+
     @PostConstruct
     void validateConfig() {
-        String[] required = {endpoint, bucket, accessKeyId, accessKeySecret, urlPrefix};
-        String[] names = {"endpoint", "bucket", "access-key-id", "access-key-secret", "url-prefix"};
-        for (int i = 0; i < required.length; i++) {
-            if (required[i] == null || required[i].trim().isEmpty()) {
-                throw new IllegalStateException("file.storage.type=oss 但 file.oss." + names[i]
-                        + " 为空，请检查 application-local.yml / ALIYUN_OSS_* 环境变量");
-            }
+        StringBuilder missing = new StringBuilder();
+        addIfBlank(missing, endpoint, "file.oss.endpoint");
+        addIfBlank(missing, bucket, "file.oss.bucket");
+        addIfBlank(missing, accessKeyId, "file.oss.access-key-id");
+        addIfBlank(missing, accessKeySecret, "file.oss.access-key-secret");
+        addIfBlank(missing, urlPrefix, "file.oss.url-prefix");
+        if (missing.length() > 0) {
+            // 故意不抛异常：本地开发常常没有 OSS 凭据，但浏览/下单/AI 对话都不该被拖住。
+            // 真正点上传时会得到一句明确的错误（见 save），而不是悄悄存到本机磁盘。
+            configured = false;
+            log.warn("图片存储：OSS 凭据不全，上传功能不可用（缺 {}）。其余功能不受影响。", missing);
+            return;
         }
+        configured = true;
         log.info("图片存储：OSS bucket={} endpoint={}", bucket, endpoint);
     }
 
     @Override
     public String save(byte[] data, String extension) throws IOException {
+        if (!configured) {
+            throw new IOException("未配置阿里云 OSS 凭据，无法上传图片（需 ALIYUN_OSS_KEY_ID / ALIYUN_OSS_KEY_SECRET）");
+        }
         String key = "upload/" + UUID.randomUUID().toString() + "." + extension;
         OSS oss = null;
         try {
@@ -71,6 +81,13 @@ public class OssImageStore implements ImageStore {
             throw new IOException("上传 OSS 失败（bucket=" + bucket + "）：" + e.getMessage(), e);
         } finally {
             if (oss != null) oss.shutdown();
+        }
+    }
+
+    private static void addIfBlank(StringBuilder buf, String value, String name) {
+        if (value == null || value.trim().isEmpty()) {
+            if (buf.length() > 0) buf.append(", ");
+            buf.append(name);
         }
     }
 

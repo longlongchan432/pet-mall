@@ -149,14 +149,9 @@ export default {
       const d = new Date(t)
       return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
     },
+    // 图片统一存 OSS，字段本身就是完整 URL（2026-12-29 起）；空值给默认图
     getImageUrl(imagePath) {
-      if (!imagePath) {
-        return '/images/default.jpg'
-      }
-      if (imagePath.startsWith('http://') || imagePath.startsWith('https://')) {
-        return imagePath
-      }
-      return imagePath // 相对路径：由 dev 代理 /upload 转发到文件服务器 nginx
+      return imagePath || '/images/default.jpg'
     },
     handleImageError(e) {
       e.target.src = '/images/default.jpg'

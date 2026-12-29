@@ -81,13 +81,6 @@
             <version>1.2.83</version>
         </dependency>
 
-        <!-- SFTP 上传到文件服务器 -->
-        <dependency>
-            <groupId>com.github.mwiede</groupId>
-            <artifactId>jsch</artifactId>
-            <version>0.2.25</version>
-        </dependency>
-
         <!-- 支付宝沙箱：电脑网站支付。ALL 包已内置 gson/httpclient，避免额外传递依赖 -->
         <dependency>
             <groupId>com.alipay.sdk</groupId>

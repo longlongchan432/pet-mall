@@ -222,10 +222,9 @@ export default {
     hasUnreviewed(order) {
       return (order.orderItems || []).some(it => !this.isReviewed(order.id, it.productId))
     },
+    // 图片统一存 OSS，字段本身就是完整 URL（2026-12-29 起）；空值给默认图
     getImageUrl(imagePath) {
-      if (!imagePath) return '/images/default.jpg'
-      if (imagePath.startsWith('http')) return imagePath
-      return imagePath // 相对路径：由 dev 代理 /upload 转发到文件服务器 nginx
+      return imagePath || '/images/default.jpg'
     },
     async openTrack(order) {
       try {

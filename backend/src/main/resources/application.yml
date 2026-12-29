@@ -120,26 +120,10 @@ petmall:
     send-timeout-ms: 3000      # 发消息超时，超了就丢这条事件（全量重建兜底）
     http-timeout-ms: 5000      # 调 AI 增量索引接口的超时
 
-# 文件上传配置
+# 图片存储：统一走阿里云 OSS（2026-12-29 起唯一实现，local/sftp 已删除）
+# 没有凭据时只影响「上传」这一个动作：启动照常、浏览/下单不受影响，点上传会返回明确提示
 file:
-  storage:
-    # sftp = 写 Ubuntu 文件服务器（图片由那边 nginx 直出）；local = 写本机磁盘（无虚拟机的离线回退）
-    type: ${FILE_STORAGE_TYPE:local}
-  upload:
-    # 只有 local 模式读它；WebConfig 启动时转成绝对 file: URI，避免相对路径解析不一致
-    path: ./petmall/upload/
-  sftp:
-    host: ${FILE_SFTP_HOST:localhost}
-    port: ${FILE_SFTP_PORT:22}
-    username: ${FILE_SFTP_USER:petmall}
-    # 二选一：密钥优先，密码留作回退。都不写进仓库，只从环境变量注入
-    private-key: ${FILE_SFTP_KEY:}
-    password: ${FILE_SFTP_PASSWORD:}
-    remote-dir: ${FILE_SFTP_DIR:/srv/petmall/upload}
-    # 留空 = 不校验主机指纹（仅开发，启动日志会 WARN）；生产用 ssh-keyscan 生成后填这里
-    known-hosts: ${FILE_SFTP_KNOWN_HOSTS:}
   oss:
-    # file.storage.type=oss 时生效；真实 AK/SK 从环境变量注入，不入库（docs/oss-image-store-v1.md）
     endpoint: ${ALIYUN_OSS_ENDPOINT:https://oss-cn-beijing.aliyuncs.com}
     bucket: ${ALIYUN_OSS_BUCKET:java-aichenshilin}
     access-key-id: ${ALIYUN_OSS_KEY_ID:}
