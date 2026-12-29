@@ -237,6 +237,8 @@ export default {
           this.messages = data.data.map(m => ({
             role: m.role,
             content: m.content,
+            // 用户发的图也要回放：漏了这个字段，刷新后缩略图就消失
+            image: m.image || '',
             products: m.products || [],
             tools: m.tools || [],
             // 订单草稿与已创建订单都随历史回来：刷新后卡片还在，一眼看出这单是 AI 帮着下的
