@@ -1,6 +1,6 @@
 # 宠旅驿站 - 宠物用品电商系统
 
-一个集「用户商城 + 商家管理 + AI 导购（含 RAG）+ 秒杀」于一体的宠物用品电商平台。本地开发是前后端分离四服务；**部署形态是 Ubuntu 虚拟机上的七个 Docker 容器**（四端 + MySQL + Redis + Milvus），一键启动。
+一个集「用户商城 + 商家管理 + AI 导购（含 RAG）+ 秒杀」于一体的宠物用品电商平台。本地开发是前后端分离四服务；**部署形态是 Ubuntu 虚拟机上的七个 Docker 容器**（四端 + MySQL + Redis + Milvus），一键启动。另外依赖两台机器上的 **RocketMQ 2 主 2 从集群**（独立 compose，不在本项目 compose 内），用于「商品/评价变更 → AI 知识库增量索引」。
 
 ## 架构总览
 
@@ -39,13 +39,15 @@
 | `petmall-backend` | Spring Boot 2.7.18 / JRE8 | 8080 | RESTful 业务接口，context-path `/api`；镜像里是**本地打好的 jar** |
 | `petmall-web` | Vue2 构建产物 + nginx | 8081 | 商城端；转发 `/api`、`/ai`，并从共享目录直出老图 `/upload/`（新图走 OSS） |
 | `petmall-admin` | Vue2 构建产物 + nginx | 8083 | 后台端；转发 `/api`、`/ai`（管理员 AI 用量页） |
-| `petmall-ai` | FastAPI + DeepSeek V4.1 Flash | 8082 | Function Calling + RAG 语义检索 + 视觉理解（bge-m3 embedding）；Redis 对话限流与用量统计 |
+| `petmall-ai` | FastAPI + DeepSeek V4.1 Flash | 8082 | Function Calling + RAG 语义检索 + 视觉理解（bge-m3 embedding）；Redis 对话限流与用量统计；暴露内部接口 `POST /api/rag/index`（单商品增量索引，token 鉴权） |
 | `petmall-mysql` | MySQL 8 | 不发布 | 数据卷持久化，共享 `pet_mall` 库 |
 | `petmall-redis` | Redis 7（AOF，256MB） | 不发布 | AI 记忆/限流/用量 + 秒杀预扣/队列 + 登录安全 + 评价审核；key 前缀 `petmall:ai:*` / `petmall:seckill:*` / `petmall:auth:*` / `petmall:review:*` 四类隔离 |
 | `milvus-standalone` | Milvus 3.0.3（standalone，嵌入式 etcd） | 19530 / 9091 | RAG 向量库：商品描述 + 评价 278 条向量，IVF_FLAT / COSINE；已接入 `petmall_default` 网络供 AI 服务名访问 |
+| `RocketMQ`（**外部**） | Apache RocketMQ 5.3.0，2 主 2 从交叉部署 | 9876 / 10911 / 11011 | 独立 compose（两台机器各自 `/opt/rocketmq-cluster`），不占本项目 compose；只承载一个 topic `PETMALL_RAG_INDEX`，见 [`docs/rag-event-index-v1.md`](docs/rag-event-index-v1.md) |
 
 > 宿主机依赖：**cpolar**（已开机自启，支付宝回调用）；`/srv/petmall/upload/` 共享目录只服务历史 67 张老图（新图已走 OSS，目录只读也行）。阿里云 OSS 是外部服务不占虚拟机资源。原生 nginx 和 3 个原生 Redis 是其它项目的，本项目不依赖。
 > Milvus 复用虚拟机上已有的容器与数据目录（`/root/volumes/milvus`），现已纳入 compose 统一管理；实测占用 644MiB。
+> **RocketMQ 集群**：`192.168.100.129` 与 `192.168.100.132` 各跑一主一从（broker-a/b 交叉），监听宿主网络；本机开发和容器运行都直连 `192.168.100.129:9876;192.168.100.132:9876`，本地不装 MQ。集群连不上时后端只降级（不阻断启动），60 秒自动重连。
 > 本地开发不跑容器时，见「快速启动」一节。
 
 ## 功能清单
@@ -104,7 +106,7 @@
 mysql -u root -p < sql/pet_mall.sql
 ```
 
-共 17 张表：
+共 19 张表（下表把 `logistics_record`/`logistics_trace`、`coupon`/`coupon_user` 并成了两行，所以只有 17 行）：
 
 | 表名 | 说明 |
 |------|------|
@@ -138,6 +140,11 @@ docker compose ps    # 七行全 Up 即成功（含 milvus-standalone）
 ```
 
 - 启动后 AI 服务会自动重建 RAG 知识库（后台线程，约 21 秒，零空窗切换）；
+  **之后商品/评价一变更就按商品增量更新**，全量重建只是 24 小时一次的兜底；
+- RocketMQ 集群是**独立 compose**（两台机器各自 `/opt/rocketmq-cluster`），不随本项目启动；
+  确认四节点在线：`docker exec rmqbroker-a sh -c 'cd /home/rocketmq/rocketmq-5.3.0/bin && ./mqadmin clusterList -n 192.168.100.129:9876'`
+  应输出 broker-a/b 的主从四行（Dashboard 也可看 http://192.168.100.129:18080）。
+  集群没起来也不影响商城：后端只降级、每 60 秒重连；
 - cpolar 已开机自启，不用手动开（支付宝沙箱回调靠它）。
 - 容器被 `down` 删掉、或改了配置/代码需要重建时，用 `docker compose up -d`。
 - 停止用 `docker compose stop`（**别用 `down`**，那个会删容器）。
@@ -185,6 +192,14 @@ mvn spring-boot:run
 ```
 
 默认启动在 `http://localhost:8080`，上下文路径 `/api`。
+
+**RAG 增量索引事件**（`docs/rag-event-index-v1.md`）：`application.yml` 里 `petmall.rag-event.name-server`
+的默认值就是虚拟机上那套集群（`192.168.100.129:9876;192.168.100.132:9876`），**本机不装 RocketMQ，什么都不用配**。
+集群不可达时只打一条 WARN、每 60 秒重连，后端照常启动、商品照常能改；
+不想连就把 `RAG_EVENT_ENABLED=false`，行为退回"24 小时全量重建"。
+
+> 容器里 `ai-index-url` 必须换成服务名 `http://petmall-ai:8082/api/rag/index`（默认的 `127.0.0.1` 指容器自己），
+> 这个已经由 `docker-compose.yml` 注入，不用手动改。
 
 **上传图片的存储**有三种实现，默认 `local`（写本机 `petmall/upload/`，后端在 `/api/upload/**` 直出，无需任何凭据）：
 
@@ -301,8 +316,11 @@ cd /opt/pet-mall && docker compose up -d --build
 | 用户名 | 密码 | 角色 | 用途 |
 |--------|------|------|------|
 | admin | admin123 | 管理员（2） | 后台管理 / 审核 |
-| merchant1 | merchant123 | 商家（1） | 商家管理 / 发布商品 |
-| user1~user5 | petmallDemo2026 | 普通用户（0） | C 端购物测试 |
+| merchant1 | 123456 | 商家（1） | 商家管理 / 发布商品 |
+| 123456 / 111111 / 121212 / 赵四 | 123456 | 普通用户（0） | C 端购物测试 |
+| 豆豆妈 | petmallDemo2026 | 普通用户（0） | C 端购物测试（历史账号，密码未改） |
+
+> 上表是**当前虚拟机 `pet_mall` 库里的实际值**，与 `sql/pet_mall.sql` 的种子数据一致（照表登就能进）。
 
 > ⚠️ **安全提示**：以上为示例种子账号与弱密码，**仅用于本地开发 / 演示**。本仓库已设为公开，部署到任何可访问的环境前，请务必：
 > 1. 修改所有默认密码（含数据库账号，见上方 `application.yml` 配置）；
@@ -412,10 +430,11 @@ AI 服务采用三重防编造机制：
 | 秒杀活动创建后不能改、不能取消，运营没法用 | 新增 `PUT /seckill/admin/{id}` + `POST /seckill/admin/{id}/cancel`：进行中禁改价格/开始时间、库存只能增不能减；Redis 库存用 **INCR 差额**而非 SET（避免把已抢名额还回去）；取消后 status=2 + 删名额，已下单订单照常流转 |
 | 充值要用户填金额等管理员点通过，钱根本没动过 | 支付宝充值全自动：验签回调按单号前缀分发（PT/RC）、幂等入账、金额不符自动退款、回调丢失查单补偿；人工审核接口删除，管理端改只读流水 |
 | 支付宝沙箱服务端故障，支付演示链路断了 | 接入银联全渠道 5.1.0 作为备选支付（**真实沙箱付款验证通过**）：个人注册即得测试商户号+证书，无需企业资质；签名算法照官方 SDK（证书参与签名+SHA256摘要16进制+SHA256withRSA）；回调验签用通知自带 `signPubKeyCert` 公钥；与支付宝同构的幂等入账，共用 `payIfUnpaid` 原子状态机；同步回跳 POST 经 nginx 302 转 GET；**通知丢失时 `queryTrans.do` 查单兜底**（前端轮询 + 页面加载自查，真实扣款订单已验证补账成功） |
+| 新上架商品/新评价最长 6 小时检索不到，且每次刷新把 278 条 chunk 全部重新 embedding | 商品/评价变更走 RocketMQ 事件（key=productId），AI 侧只重建该商品 chunk（`delete(product_id==X)` → embed → insert）；实测改描述 **8 秒**内可检索、下架 8 秒内不召回；全量重建降为 24h 兜底且失败 10 分钟重试；集群不可达只降级不阻断启动。见 [`docs/rag-event-index-v1.md`](docs/rag-event-index-v1.md) |
 
 验证结果：8 个并发请求抢 1 件库存 → 成功 1 / 失败 7，库存未变负；回退订单创建时间 → 订单自动转为已取消且库存回补；`.txt` 与伪装成 `.png` 的文本被拒，真实图片正常上传；真图上传后本地目录不增、远端出现该文件、nginx 取回 md5 一致，6MB 图返回友好提示，远端不可达返回友好提示且不落本地；商家真实链路（带 token 经 `:8083` 代理 `POST /api/file/upload`）返回 200，新旧图片经 `:8081`/`:8083` 代理均为 200 `image/png`；登录连错 5 次后正确密码返回 429、换 IP 仍可登录，登出 / 封禁后旧 token 返回 401。**教训**：验证要照用户真实点击路径跑（上传接口走 dev 代理、图片走组件拼出来的 URL），只 curl 自己改的那条路会漏掉代理抢路和组件硬编码域名这两类回归。
 
-回归测试共 **104 条**，纯 Mockito 不连库，运行 `cd backend && mvn test`：
+回归测试共 **113 条**，纯 Mockito 不连库，运行 `cd backend && mvn test`：
 
 | 测试类 | 用例数 | 覆盖 |
 |---|---|---|
@@ -434,6 +453,8 @@ AI 服务采用三重防编造机制：
 | `SeckillOpsServiceImplTest` | 4 | 对账差异检测、无差异、未初始化跳过、监控统计 |
 | `CpolarNotifyUpdaterTest` | 2 | 真实日志样本解析、域名变化检测 |
 | `ImageStoreTest` | 4 | 后缀白名单与文件头校验 |
+| `RagEventPublisherTest` | 5 | 事务提交后才发、回滚不发、无事务立即发、MQ 不可用静默跳过、productId 为空跳过 |
+| `RagIndexClientTest` | 4 | 请求体带 productId、token 请求头、AI 返回 503 抛异常触发重试、开关关闭不发请求 |
 
 ### 秒杀压测数据（2000 并发抢 100 件）
 
@@ -445,10 +466,15 @@ AI 服务采用三重防编造机制：
 
 数据归档在 `jmx/result-2000-*.txt`；设计、压测门禁与技术决策 QA 见 `docs/seckill-design-v1.md`。
 
-### 消息队列：Redis Stream 异步下单（不是简单发消息）
+### 消息队列：两处用、两套实现，各有各的理由
 
-秒杀是本项目唯一真正需要 MQ 的场景——**瞬时流量远超 DB 承载，必须削峰 + 异步落库 + 崩溃可恢复**。
-没有引入 RabbitMQ/Kafka，而是用 Redis Stream 消费组实现，完整具备生产级 MQ 的三个硬指标：
+| 场景 | 实现 | 为什么是它 |
+|---|---|---|
+| **秒杀下单**（削峰 + 异步落库） | Redis Stream 消费组 | 资格校验、`claim` 一人一单、Lua 原子回滚，**本来就在 Redis 里**，换 RocketMQ 反而丢掉"扣库存与回滚在同一原子操作里"的能力 |
+| **商品/评价变更 → AI 知识库增量索引** | RocketMQ 5.3.0（2 主 2 从） | 跨语言跨进程（Java 生产 → FastAPI 消费端在 AI 侧）的事件通知，需要重试、积压可观测、位点可回放；Redis Stream 做不到多消费组长期堆积与运维面板，也不该把业务 MQ 和秒杀预扣混在一个库 |
+
+**秒杀为什么不换 RocketMQ**：`buy()` 的每一步都依赖 Redis 的原子性（`claim.putIfAbsent` + Lua 回滚库存），
+把这套搬到 RocketMQ 得引入事务消息才能保住一致性，成本远大于收益。Redis Stream 这套实现具备生产级 MQ 的六个硬指标：
 
 | 能力 | 实现 |
 |---|---|
@@ -459,9 +485,34 @@ AI 服务采用三重防编造机制：
 | **死信与对账** | 落库失败消息进 `seckill_dlq` 表留待人工；定时对账 Redis 库存 vs DB 订单数，差异记入 `seckill_reconcile` |
 | **内存治理** | `XADD ... MAXLEN ~ 10000` 近似裁剪，ACK 后的消息不永久堆积撑爆 Redis |
 
-**为什么其他场景不接 MQ**（工程判断，不是不会）：评价审核是毫秒级 CPU 规则，同步更简单；
+**为什么不像教科书那样全上 MQ**（工程判断，不是不会）：评价审核是毫秒级 CPU 规则，同步更简单；
 物流轨迹推进是一条 UPDATE，定时扫表足够；支付回调里的验签/入账必须同步完成以快速返回渠道 `success`。
 硬接 MQ 只会多一个中间件、多一个故障点、多一套要运维的东西——**MQ 是用来解决并发/解耦问题的，不是用来堆技术栈的**。
+
+### RAG 增量索引用 RocketMQ（events → 向量库）
+
+原来知识库只能"每 6 小时全量重建"，新上架商品最长 6 小时语义检索不到，而且每次把 278 条 chunk 全部重新 embedding。
+现在商品/评价变更会走一条事件链（设计细节见 [`docs/rag-event-index-v1.md`](docs/rag-event-index-v1.md)）：
+
+```
+商家改商品 / 上下架 / 删商品 ─┐
+用户发布评价 / 管理员审核 ───┼→ RagEventPublisher（事务 afterCommit 才发）
+                            ▼
+                  RocketMQ  PETMALL_RAG_INDEX  key=productId（同商品串行）
+                            ▼
+              RagMqClient 消费（后端进程内，并发 1）
+                            ▼
+        AI  POST /api/rag/index  →  只重建这一个商品的 chunk：
+                                    delete(product_id == X) → embed → insert
+```
+
+- **事件里只带 productId**，文本由 AI 侧回源拉最新，避免"消息里的旧描述覆盖新索引"；
+- **按商品重建而不是按评价 upsert**：评价可能被拒绝/删除，且商品改名后评价 chunk 里的旧商品名也要跟着变；
+- **发送点复用现有 `invalidate("product")` 的位置**，事务回滚不发；broker 挂了只记日志，**商品照存**；
+- **降级**：连不上集群只 WARN + 60 秒重连，不阻断启动（所以没用 `rocketmq-spring-boot-starter`——它的自动装配会让整个 Spring 上下文起不来）；
+- **全量重建降为 24 小时兜底**，且失败 10 分钟就重试（原逻辑一次启动期失败要等一整个周期）。
+- 实测：改描述 → **8 秒**内 `rag_search` 命中新描述；下架 → 8 秒内不再召回；停掉 AI 服务改商品 166ms 成功、恢复后自动补消费；
+  非法消息体直接 ACK 不进 DLQ；`/api/rag/index` 无 token 返回 401。回归单测 113 条全绿。
 
 ## 目录结构
 
@@ -472,6 +523,7 @@ AI 服务采用三重防编造机制：
 │   │   ├── entity/       # 实体类
 │   │   ├── mapper/       # MyBatis-Plus Mapper
 │   │   ├── service/      # 业务逻辑
+│   │   ├── mq/           # RocketMQ 收发（RAG 增量索引事件）
 │   │   ├── common/       # 拦截器、JWT、Result 响应封装
 │   │   └── config/       # Web 配置
 │   ├── src/main/resources/
@@ -503,16 +555,17 @@ AI 服务采用三重防编造机制：
 │   └── 启动六个petmall前缀的容器.txt
 ├── sql/
 │   └── pet_mall.sql      # 建表 + 种子数据（含秒杀与支付异常表）
-├── docs/                 # 设计与排障文档（26 篇，设计过程完整可追溯）
+├── docs/                 # 设计与排障文档（28 篇，设计过程完整可追溯；含 TODO.md 与 perf/ 下 5 篇）
 │   ├── seckill-design-v1.md              # 秒杀架构设计 + 压测门禁 + 技术决策 QA
 │   ├── docker-deploy-ubuntu-v1.md        # 容器化部署与排障（25 条坑）
 │   ├── unionpay-v1.md                    # 银联支付接入与真实付款验证
 │   ├── list-pagination-cache-v1.md       # SQL分页 + Redis缓存 + 锁防击穿
 │   ├── longterm-memory-milvus-v1.md      # 长期记忆 Redis热缓存 + Milvus永久存档
+│   ├── rag-event-index-v1.md             # RocketMQ 事件驱动的 RAG 增量索引
 │   ├── visual-product-match-v1.md        # 以图找同款
 │   ├── logistics-v1.md                   # 模拟物流系统
 │   ├── known-issues-v1.md / TODO.md      # 已修复问题与待办
-│   └── perf/                             # 秒杀四轮压测报告（P1/P2/P3/端到端）
+│   └── perf/                             # 秒杀四轮压测报告（P1/P2/P3/端到端）+ SQL 调优
 └── README.md
 ```
 
@@ -563,8 +616,11 @@ AI 服务采用三重防编造机制：
   - `rag_search("适合两个月小猫猫玩的玩具")` → **语义命中 5 条**，确认详情后定稿 3 款，回答还结合了宠物档案（"小白刚当妈妈"）、安全提醒（"玩具被咬坏立刻收走"）、主动提示给新生小猫建档；
   - 这是最干净的对照：同一需求、同一对话，关键词两次落空、RAG 直接命中——**商品名里没有的词，描述里有**。
 - **实测效果 · 更模糊的需求**：用户问"**有没有能让宠物很舒服的商品？**"——连品类都没有，Agent 仍优先 `rag_search` 召回 8 条，定稿 4 款并逐只结合档案（含虾过敏、体重、尺寸）。**能搜到用户说不出口的东西**；
-- **知识库自动更新**：服务启动 3 秒后 + 每 6 小时后台重建（实测 21.5 秒/次）；用**蓝绿集合**切换——先写带时间戳的新集合，完成后原子切内存指针再删旧集合，**刷新期间用户提问零空窗**。新商品/评价最多延迟 6 小时入库，虚拟机挂掉重启也能自愈；
-- 手动重建脚本 `ai-service/build_rag_index.py` 仍可用（幂等）；设计细节见 `docs/rag-v1.md`。
+- **知识库更新（事件驱动，2026-12-29 起）**：商品增改/上下架/删除、评价发布/审核通过/拒绝/删除都会发一条 RocketMQ 事件（key=productId），
+  AI 侧**只重建这一个商品**的 chunk（`delete(product_id==X)` → embed → insert），实测**改完描述 8 秒内**就能被 `rag_search` 命中；
+  下架商品 8 秒内不再被召回。全量重建退居**兜底**、降为 24 小时一次，仍用**蓝绿集合**切换（先写时间戳新集合 → 原子切指针 → 删旧集合，**刷新期间零空窗**）。
+  完整链路见上面「消息队列」一节与 [`docs/rag-event-index-v1.md`](docs/rag-event-index-v1.md)；
+- 手动重建脚本 `ai-service/build_rag_index.py` 仍可用（幂等）；RAG 本体设计见 `docs/rag-v1.md`。
 
 真实对话截图（左：关键词两次 0 件 vs RAG 命中；右：模糊需求也能召回）：
 
