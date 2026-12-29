@@ -116,6 +116,15 @@ class ImageStoreTest {
         assertEquals("upload/", ImageStore.PREFIX_PRODUCT);
     }
 
+    /** 会话图必须短缓存：长缓存会让"OSS 已删除但浏览器还显示"，过期占位永远不触发。 */
+    @Test
+    void 会话图不设长缓存否则删除后仍显示() {
+        assertEquals("max-age=31536000", OssImageStore.cacheControl(ImageStore.PREFIX_PRODUCT),
+                "商品图内容不可变，应该长缓存");
+        assertEquals("no-cache", OssImageStore.cacheControl(ImageStore.PREFIX_CHAT),
+                "会话图 30 天后会被删，必须每次回源验证，否则删了浏览器还显示");
+    }
+
     private static boolean classExists(String name) {
         try {
             Class.forName(name);

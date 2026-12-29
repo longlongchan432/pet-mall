@@ -77,8 +77,7 @@ public class OssImageStore implements ImageStore {
             oss = new OSSClientBuilder().build(endpoint, accessKeyId, accessKeySecret);
             ObjectMetadata meta = new ObjectMetadata();
             meta.setContentType(contentType(extension));
-            // UUID 文件名内容不变，可长期缓存（OSS 客户端和浏览器都受益）
-            meta.setCacheControl("max-age=31536000");
+            meta.setCacheControl(cacheControl(prefix));
             oss.putObject(bucket, key, new ByteArrayInputStream(data), meta);
             String url = urlPrefix.replaceAll("/+$", "") + "/" + key;
             log.info("图片上传 OSS 成功 key={} size={}", key, data.length);
@@ -88,6 +87,19 @@ public class OssImageStore implements ImageStore {
         } finally {
             if (oss != null) oss.shutdown();
         }
+    }
+
+    /**
+     * 缓存策略按前缀分开：
+     * <ul>
+     *   <li>商品图：UUID 文件名内容不变，可长期缓存（一年）；</li>
+     *   <li>会话图：**绝对不能长缓存**。它靠 OSS 生命周期 30 天删除，如果浏览器缓存一年，
+     *       删掉之后前端 @error 占位永远不触发，用户会看到一张"已经不存在"的图
+     *       （docs/ai-vision-v1.md §3.2）。用 no-cache：本地可存，但每次使用前必须回源验证。</li>
+     * </ul>
+     */
+    static String cacheControl(String prefix) {
+        return PREFIX_CHAT.equals(prefix) ? "no-cache" : "max-age=31536000";
     }
 
     private static void addIfBlank(StringBuilder buf, String value, String name) {
