@@ -95,6 +95,46 @@
 
 ---
 
+## 8. 以图找同款 v2：视觉特征卡 + 向量召回 — ✅ 完成（2026-12-29）
+
+> 设计文档：[`docs/visual-product-match-v2.md`](visual-product-match-v2.md)
+> 触发：用户上传一张图，库里有一模一样的商品（`id=173`「狗狗雪糕」，用的就是这张 OSS 图），
+> AI 却答"不属于宠物用品，所以找不到"。根因记录在 [`visual-product-match-v1.md` §7](visual-product-match-v1.md)。
+> 要害：v1 靠「文字粗筛」找候选，而这批商品名/描述与图片内容零关联；且"看第一眼不像宠物用品就拒答"
+> 把真正想找货的用户挡在门外。
+> 结果：特征卡 44 张全部生成、`source=image` chunk 166 条；**回归门禁通过**（发 173 的图 → 召回最高 0.95 →
+> 精排只剩 173 → 卡片「狗狗雪糕 ¥500」）。落地时纠正了设计里的一条错误：`is_product_shot` **不能拦召回**
+> （173 的图会被判成"不是商品照"，拦了就回到 v1），只能拦精排。
+
+- [x] 新增 `ai-service/image_card.py`：特征卡 schema（固定枚举）+ `card_to_text()` 单一实现 + 单测
+- [x] 商品图特征卡批量生成，按**图片 URL 去重**（166 商品只用到 44 张图）+ 本地缓存 `data/image_cards.json`
+- [x] **前置数据动作**：39 张老图迁 OSS 并更新 `product.image`（在第 9 项里完成，实际 70 张）
+- [x] `build_rag_index` 增加 `i-{pid}` chunk（`source=image`），Milvus schema 零改动
+- [x] `rag.index_product` 增量补 image chunk（`chunks=6` 实测含图片卡，复用 `PETMALL_RAG_INDEX` 事件）
+- [x] 新工具 `visual_search(features)`：本地 embedding + Milvus 检索 Top-8；弱图只回 Top-3 + `note`
+- [x] 提示词改造：规则 13 收窄到纯文字提问；规则 29 重写（发图必走 `visual_search`，禁止前置拒答）
+- [x] `selftest.py` 增补：枚举同源、特征卡文本一致、检索必须先于 `is_product_shot`
+- [x] 虚拟机 `docker compose up -d --build petmall-ai` 部署 + 逐条验收（清单见设计文档 §11）
+- [x] **回归门禁**：发 173 那张图 → 命中「狗狗雪糕 ¥500」，回答无"不属于宠物用品"
+
+---
+
+## 9. 图片存储统一到 OSS（删掉 local / sftp） — ✅ 完成（2026-12-29）
+
+> 记录：[`docs/oss-image-store-v1.md` §8](oss-image-store-v1.md)。起因：三套实现 + 三条 URL 契约，
+> 前端 8 处分流、两个 nginx 各挂一份共享目录；而且云端视觉模型取不到内网 `/upload/`，
+> 「以图找同款」实际只覆盖 5/166 个商品（3%）。
+
+- [x] 删 `LocalImageStore` / `SftpImageStore`，`OssImageStore` 成为唯一实现（去掉 `@ConditionalOnProperty`）
+- [x] 凭据缺失行为反转：不再启动即失败，只 WARN + 上传时返回「未配置阿里云 OSS 凭据」
+- [x] 删后端 `/upload/**` 直出、jsch 依赖、`file.storage`/`file.upload`/`file.sftp` 配置
+- [x] 删两个 nginx 的 `/upload` location 与 deny 规则、compose 三份共享目录挂载
+- [x] 前端 8 处 `getImageUrl` 简化成 `imagePath || '/images/default.jpg'`，dev 代理去掉 `/upload`
+- [x] 70 张老图按同名 key 迁 OSS；虚拟机库 172 条、本机库 167 条、`sql/pet_mall.sql` 233 处引用全部改成 OSS URL
+- [x] 回归 112 条单测全绿；容器部署后验证：上传返回 OSS URL 且可取回、老图商品正常显示、nginx 不再直出 `/upload`
+
+---
+
 ## 已完成（不再列）
 
 容器化部署六容器、路线 B 数据迁移、支付四问题修复、AI 限流与用量、评价审核、cpolar 域名自动跟随、JWT 安全修复、秒杀 P1/P2/P3、支付宝 return-url 修复。

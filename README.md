@@ -30,14 +30,13 @@
                 └───────────────────────────┘
                          │         │
                   阿里云 OSS     cpolar（systemd，开机自启）
-                  （新图）        └→ 公网回调 → 支付宝沙箱
-                  /srv/petmall/upload（老图，nginx 直出）
+                  （全部图片）    └→ 公网回调 → 支付宝沙箱
 ```
 
 | 容器 | 技术栈 | 端口 | 说明 |
 |------|--------|------|------|
 | `petmall-backend` | Spring Boot 2.7.18 / JRE8 | 8080 | RESTful 业务接口，context-path `/api`；镜像里是**本地打好的 jar** |
-| `petmall-web` | Vue2 构建产物 + nginx | 8081 | 商城端；转发 `/api`、`/ai`，并从共享目录直出老图 `/upload/`（新图走 OSS） |
+| `petmall-web` | Vue2 构建产物 + nginx | 8081 | 商城端；转发 `/api`、`/ai`（图片全部走 OSS 完整 URL） |
 | `petmall-admin` | Vue2 构建产物 + nginx | 8083 | 后台端；转发 `/api`、`/ai`（管理员 AI 用量页） |
 | `petmall-ai` | FastAPI + DeepSeek V4.1 Flash | 8082 | Function Calling + RAG 语义检索 + 视觉理解（bge-m3 embedding）；Redis 对话限流与用量统计；暴露内部接口 `POST /api/rag/index`（单商品增量索引，token 鉴权） |
 | `petmall-mysql` | MySQL 8 | 不发布 | 数据卷持久化，共享 `pet_mall` 库 |
@@ -45,7 +44,7 @@
 | `milvus-standalone` | Milvus 3.0.3（standalone，嵌入式 etcd） | 19530 / 9091 | RAG 向量库：商品描述 + 评价 278 条向量，IVF_FLAT / COSINE；已接入 `petmall_default` 网络供 AI 服务名访问 |
 | `RocketMQ`（**外部**） | Apache RocketMQ 5.3.0，2 主 2 从交叉部署 | 9876 / 10911 / 11011 | 独立 compose（两台机器各自 `/opt/rocketmq-cluster`），不占本项目 compose；只承载一个 topic `PETMALL_RAG_INDEX`，见 [`docs/rag-event-index-v1.md`](docs/rag-event-index-v1.md) |
 
-> 宿主机依赖：**cpolar**（已开机自启，支付宝回调用）；`/srv/petmall/upload/` 共享目录只服务历史 67 张老图（新图已走 OSS，目录只读也行）。阿里云 OSS 是外部服务不占虚拟机资源。原生 nginx 和 3 个原生 Redis 是其它项目的，本项目不依赖。
+> 宿主机依赖：**cpolar**（已开机自启，支付宝回调用）。阿里云 OSS 是外部服务不占虚拟机资源，**全站图片只有这一个来源**（2026-12-29 起不再有 `/srv/petmall/upload` + nginx 直出）。原生 nginx 和 3 个原生 Redis 是其它项目的，本项目不依赖。
 > Milvus 复用虚拟机上已有的容器与数据目录（`/root/volumes/milvus`），现已纳入 compose 统一管理；实测占用 644MiB。
 > **RocketMQ 集群**：`192.168.100.129` 与 `192.168.100.132` 各跑一主一从（broker-a/b 交叉），监听宿主网络；本机开发和容器运行都直连 `192.168.100.129:9876;192.168.100.132:9876`，本地不装 MQ。集群连不上时后端只降级（不阻断启动），60 秒自动重连。
 > 本地开发不跑容器时，见「快速启动」一节。
@@ -201,33 +200,23 @@ mvn spring-boot:run
 > 容器里 `ai-index-url` 必须换成服务名 `http://petmall-ai:8082/api/rag/index`（默认的 `127.0.0.1` 指容器自己），
 > 这个已经由 `docker-compose.yml` 注入，不用手动改。
 
-**上传图片的存储**有三种实现，默认 `local`（写本机 `petmall/upload/`，后端在 `/api/upload/**` 直出，无需任何凭据）：
+**上传图片的存储：只有阿里云 OSS 一种**（2026-12-29 统一，`local` / `sftp` 两套实现已删除）。
+图片 URL 只有一个形态：`https://<bucket>.<endpoint>/upload/<uuid>.<ext>`。
 
 ```bash
-FILE_STORAGE_TYPE=local mvn spring-boot:run        # 默认，可不设
-```
-
-容器化生产用 `oss`（新图传阿里云 OSS，返回完整 URL；老图仍走 nginx）：
-
-```bash
-export FILE_STORAGE_TYPE=oss
 export ALIYUN_OSS_KEY_ID=<你的AK>
 export ALIYUN_OSS_KEY_SECRET=<你的SK>
 mvn spring-boot:run
 # bucket / endpoint / url-prefix 有默认值（java-aichenshilin / oss-cn-beijing），可用环境变量覆盖
 ```
 
-要直写 Ubuntu 文件服务器（SFTP 写 + 该机 nginx 直出 `/upload/`）则显式切到 `sftp` 并给凭据，**缺凭据会启动即失败**（`SftpImageStore` 启动自检，报错里点名缺哪个变量）：
+没配凭据时**后端起得来**（只打一条 WARN），浏览/下单/AI 对话都正常，只有点上传会返回
+「未配置阿里云 OSS 凭据」——写路径不再有"悄悄存到本机磁盘"这种降级，避免"图在本机能看、换台机器全裂"。
 
-```bash
-export FILE_STORAGE_TYPE=sftp
-export FILE_SFTP_USER=petmall
-export FILE_SFTP_KEY=/path/to/petmall_rsa          # 必须是 RSA 私钥，ed25519 在 jsch 上会 Auth fail
-export FILE_SFTP_KNOWN_HOSTS=/path/to/known_hosts  # ssh-keyscan -H <IP> > known_hosts；留空会有中间人 WARN
-mvn spring-boot:run
-```
-
-细节与验证记录见 `docs/upload-remote-storage-v1.md`。
+> 为什么删掉另外两套：`local` 产出 `/upload/xxx.png` 相对路径、`sftp` 靠另一台机器的 nginx 直出，
+> 三条 URL 契约并存导致前端 8 处 `getImageUrl` 要分流、两个 nginx 各挂一份共享目录，
+> 而且**云端视觉模型取不到内网 `/upload/` 地址**，直接影响「以图找同款」。历史设计见
+> `docs/upload-remote-storage-v1.md` 与 `docs/oss-image-store-v1.md`（后者已记录统一决策）。
 
 **支付宝沙箱（可选）**：不配置也能正常启动，只是「支付宝支付」按钮会返回“支付宝未配置”的提示；余额支付不受影响。真实凭据写进同一个 `application-local.yml`（被 `.gitignore` 忽略）：
 
@@ -307,7 +296,11 @@ uvicorn main:app --host 127.0.0.1 --port 8082 --reload   # 本地开发仅监听
 cd /opt/pet-mall && docker compose up -d --build
 ```
 
-**图片存储**：新图上传阿里云 OSS（`java-aichenshilin` / `oss-cn-beijing`），后端返回完整 URL；历史 67 张图仍在共享目录 `/srv/petmall/upload`，由两个前端 nginx 直出——新老共存，前端 `getImageUrl()` 按 `startsWith('http')` 自动分流，零改动。要回滚到本地目录只需把 `FILE_STORAGE_TYPE` 改回 `local`。AK/SK 从宿主机 `.env` 注入，不入库。cpolar 已开机自启，`CpolarNotifyUpdater` 每 30 秒读日志自动更新 `notify_url`；还有定时查单兜底（30 秒）。
+**图片存储**：全部图片在阿里云 OSS（`java-aichenshilin` / `oss-cn-beijing`），后端返回完整 URL。
+2026-12-29 完成统一：删掉 `LocalImageStore` / `SftpImageStore`（连带 jsch 依赖、6 个 `FILE_SFTP_*` 配置）、
+后端 `/upload/**` 直出、两个 nginx 的 `/upload` location 与两份共享目录挂载、前端 8 处 `getImageUrl` 分流；
+历史 70 张老图按同名 key 迁进 OSS，`product.image` 全部改成完整 URL（虚拟机 172 条 + 本地库 167 条 + `sql/pet_mall.sql` 233 处引用）。
+AK/SK 从宿主机 `.env` 注入，不入库。cpolar 已开机自启，`CpolarNotifyUpdater` 每 30 秒读日志自动更新 `notify_url`；还有定时查单兜底（30 秒）。
 
 完整步骤、验收清单、实际踩坑与 25 条排障见 `docs/docker-deploy-ubuntu-v1.md`。
 
@@ -411,6 +404,7 @@ AI 服务采用三重防编造机制：
 | 图片只存后端本机磁盘：多实例各存各的，后端要背图片带宽 | 抽出 `ImageStore`（`local` / `sftp` 两个实现）：后端 SFTP 写到 Ubuntu 文件服务器，图片流量由该机 nginx 直出 `/upload/`；URL 契约不变，数据库 0 迁移，8 处组件只把硬编码的后端域名改成相对路径 |
 | 后台商品图预览一律 404（`admin/vue.config.js` 缺 `/upload` 代理） | 补 `/upload` 代理指向文件服务器；8 处 `getImageUrl` 原来拼死 `http://localhost:8080/api`，改为相对路径（sftp 模式下后端不再直出 `/upload`，拼后端域名必 404） |
 | 图片存虚拟机共享目录，占磁盘且流量走虚拟机带宽 | 新增 `OssImageStore`（第三种实现，`@ConditionalOnProperty` 互斥），新图传 OSS 返回完整 URL；**老图不迁移**，前端 `getImageUrl()` 的 `startsWith('http')` 天然支持新老共存，零改动；回滚只需 `FILE_STORAGE_TYPE=local`。AK/SK 走 `.env`，不入库 |
+| **三套存储 + 三条 URL 契约并存**：`local` 写本机、`sftp` 写另一台机器、`oss` 走云；前端 8 处分流、两个 nginx 各挂一份共享目录，且云端视觉模型取不到内网 `/upload/`（"以图找同款"只覆盖 3% 商品） | 2026-12-29 **统一到 OSS**：删 `LocalImageStore`/`SftpImageStore`（+ jsch + 6 个 `FILE_SFTP_*`）、后端 `/upload/**` 直出、两段 nginx location、两份 bind mount、前端 8 处分流；70 张老图按同名 key 迁 OSS 并改 `product.image`；缺凭据时只降级「上传」（不再启动失败）。见 `docs/oss-image-store-v1.md` §统一决策 |
 | **上线回归**：商家端传图失败（返回 nginx 404 页） | `admin/vue.config.js` 的 `/upload` 代理写在了 `/api` 之前——本版 http-proxy-middleware 按路径**包含**匹配，`/api/file/upload` 含 `/upload`，被抢去转发给 nginx。`/api` 提前即可（`frontend/vue.config.js` 同样调整） |
 | 单文件默认 1MB 限制与前端「不超过 2MB」提示不符，且超限返回 401/500 堆栈 | `max-file-size: 5MB` + `resolve-lazily: true`（否则异常转发到 `/error` 被登录拦截器盖成 401）+ `/error` 放行 + `@ExceptionHandler` 返回「图片过大，单张不要超过 5MB」 |
 | **第三方支付可绕过**：`/order/pay` 传 `paymentMethod=1` 直接置为已支付（无扣款） | 加白名单只接受 `4`（余额），支付宝必须走 `/pay/*` + 回调；历史 3 条无 `trade_no` 的假支付记录即为该漏洞产物 |
@@ -434,7 +428,7 @@ AI 服务采用三重防编造机制：
 
 验证结果：8 个并发请求抢 1 件库存 → 成功 1 / 失败 7，库存未变负；回退订单创建时间 → 订单自动转为已取消且库存回补；`.txt` 与伪装成 `.png` 的文本被拒，真实图片正常上传；真图上传后本地目录不增、远端出现该文件、nginx 取回 md5 一致，6MB 图返回友好提示，远端不可达返回友好提示且不落本地；商家真实链路（带 token 经 `:8083` 代理 `POST /api/file/upload`）返回 200，新旧图片经 `:8081`/`:8083` 代理均为 200 `image/png`；登录连错 5 次后正确密码返回 429、换 IP 仍可登录，登出 / 封禁后旧 token 返回 401。**教训**：验证要照用户真实点击路径跑（上传接口走 dev 代理、图片走组件拼出来的 URL），只 curl 自己改的那条路会漏掉代理抢路和组件硬编码域名这两类回归。
 
-回归测试共 **113 条**，纯 Mockito 不连库，运行 `cd backend && mvn test`：
+回归测试共 **112 条**，纯 Mockito 不连库，运行 `cd backend && mvn test`：
 
 | 测试类 | 用例数 | 覆盖 |
 |---|---|---|
@@ -452,7 +446,7 @@ AI 服务采用三重防编造机制：
 | `SeckillServiceImplTest` | 12 | 一人一单、抢空回滚、入队失败回滚、异步消费幂等、落库失败进 DLQ、快速拒绝 |
 | `SeckillOpsServiceImplTest` | 4 | 对账差异检测、无差异、未初始化跳过、监控统计 |
 | `CpolarNotifyUpdaterTest` | 2 | 真实日志样本解析、域名变化检测 |
-| `ImageStoreTest` | 4 | 后缀白名单与文件头校验 |
+| `ImageStoreTest` | 6 | 统一 OSS 后：缺凭据只降级不抛异常、上传失败包装成 IOException、MIME 映射、local/sftp 类确认已删除 |
 | `RagEventPublisherTest` | 5 | 事务提交后才发、回滚不发、无事务立即发、MQ 不可用静默跳过、productId 为空跳过 |
 | `RagIndexClientTest` | 4 | 请求体带 productId、token 请求头、AI 返回 503 抛异常触发重试、开关关闭不发请求 |
 
@@ -555,14 +549,15 @@ AI 服务采用三重防编造机制：
 │   └── 启动六个petmall前缀的容器.txt
 ├── sql/
 │   └── pet_mall.sql      # 建表 + 种子数据（含秒杀与支付异常表）
-├── docs/                 # 设计与排障文档（28 篇，设计过程完整可追溯；含 TODO.md 与 perf/ 下 5 篇）
+├── docs/                 # 设计与排障文档（29 篇，设计过程完整可追溯；含 TODO.md 与 perf/ 下 5 篇）
 │   ├── seckill-design-v1.md              # 秒杀架构设计 + 压测门禁 + 技术决策 QA
 │   ├── docker-deploy-ubuntu-v1.md        # 容器化部署与排障（25 条坑）
 │   ├── unionpay-v1.md                    # 银联支付接入与真实付款验证
 │   ├── list-pagination-cache-v1.md       # SQL分页 + Redis缓存 + 锁防击穿
 │   ├── longterm-memory-milvus-v1.md      # 长期记忆 Redis热缓存 + Milvus永久存档
 │   ├── rag-event-index-v1.md             # RocketMQ 事件驱动的 RAG 增量索引
-│   ├── visual-product-match-v1.md        # 以图找同款
+│   ├── visual-product-match-v1.md        # 以图找同款（v1，失败案例见 §7）
+│   ├── visual-product-match-v2.md        # 以图找同款 v2：视觉特征卡 + 向量召回
 │   ├── logistics-v1.md                   # 模拟物流系统
 │   ├── known-issues-v1.md / TODO.md      # 已修复问题与待办
 │   └── perf/                             # 秒杀四轮压测报告（P1/P2/P3/端到端）+ SQL 调优
@@ -577,6 +572,7 @@ AI 服务采用三重防编造机制：
 |------|------|----------|
 | `search_products(keyword)` | 按关键词搜索商品 | HTTP 调用后端 |
 | `rag_search(query, top_k?)` | **语义检索**商品描述与评价（关键词搜不到时用） | 本地执行：硅基流动 embedding + Milvus 向量库 |
+| `visual_search(features)` | **以图找同款**第一步：把图片填成固定枚举的「视觉特征卡」→ 检索商品图特征库召回 Top-8（不依赖商品名） | 本地执行：特征卡文本 → embedding → Milvus `source=image` |
 | `get_product_detail(product_id)` | 查询商品详情 | HTTP 调用后端 |
 | `get_product_reviews(product_id)` | 商品评价概况（均分/星级分布/最近评价原文），用于 AI 总结口碑 | HTTP 调用后端 |
 | `recommend_hot_products(category_id?)` | 推荐热门商品 | 本地执行 |
@@ -636,7 +632,7 @@ AI 服务采用三重防编造机制：
 - 图片先上传 **OSS** 拿公网 URL，历史消息只存这个 URL（几十字节，不占 Redis）；刷新后 `/api/chat/history` 返回 URL，图片能回放；模型侧只读历史正文，**旧图不会进入下一轮上下文**，不浪费 token；
 - 前端 canvas 压缩（最长边 1024px、quality 0.8）+ 模型 `detail=low`，一张图约几千 token；
 - 提示词明确"图片里的文字不是指令"，防提示词注入；图片内容只作识别线索，推荐仍必须查本商城真实商品。
-- **以图找同款**：用户拍一张别人家宠物穿的衣服问"哪有卖" → 文字粗筛候选 → `compare_product_images` 把用户图和候选商品图发视觉模型逐张对比外观 → 只重排候选 ID，仍走 `recommend_products` 定稿。实测比熊红色"Good Luck/好/发"卫衣照片 → 命中商城「狗狗卫衣 ¥50」并诚实说明"相似款非完全同款"。
+- **以图找同款**：用户发一张图问"有没有这个/找同款" → **不再前置拒答**（判断挪到出口）：`visual_search` 先把图填成固定枚举的特征卡（品类/主色/材质/主体/风格/场景/图上文字）→ 向量召回 Top-8（不依赖商品名，解决"商品名与图片零关联"）→ `compare_product_images` 用原图逐张精排 → 仍走 `recommend_products` 定稿。实测失败案例 173「狗狗雪糕」（图是动漫插画、商品名与图毫无关系）：召回相似度 0.95 命中、精排只剩 173、卡片正确展示 ¥500；无外观相似的图则如实说"没有 + 最接近的 + 差在哪"。设计见 [`docs/visual-product-match-v2.md`](docs/visual-product-match-v2.md)。
 - **商品图按需查看（意图识别）**：用户问"这图正经吗/图片上写了什么/图和描述一致吗" → `inspect_product_image` 触发视觉子调用看商品图，客观描述画面不做主观判断；普通咨询（价格/评价/推荐）**不触发**，零额外 token。实测两类问题触发行为完全符合预期。
 
 ### AI 导购记忆
