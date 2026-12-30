@@ -157,7 +157,7 @@ export default {
 <style scoped>
 .cart {
   min-height: calc(100vh - 60px);
-  background: #f5f5f5;
+  background: #f3f7f5;
   padding: 20px 0;
 }
 
@@ -183,7 +183,7 @@ export default {
 }
 
 .merchant-header {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #34d399 0%, #0f9d6e 100%);
   color: #fff;
   padding: 15px 20px;
   font-size: 16px;

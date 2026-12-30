@@ -152,7 +152,7 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #34d399 0%, #0f9d6e 100%);
   position: relative;
   overflow: hidden;
   padding: 40px 20px;
@@ -236,7 +236,7 @@ export default {
 }
 
 .register-container::-webkit-scrollbar-thumb {
-  background: #667eea;
+  background: #10b981;
   border-radius: 10px;
 }
 
@@ -260,7 +260,7 @@ export default {
   width: 80px;
   height: 80px;
   margin: 0 auto 20px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #34d399 0%, #0f9d6e 100%);
   border-radius: 20px;
   display: flex;
   align-items: center;
@@ -278,7 +278,7 @@ export default {
   font-weight: bold;
   color: #333;
   margin-bottom: 10px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #34d399 0%, #0f9d6e 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -302,7 +302,7 @@ export default {
 }
 
 .register-form ::v-deep .el-input__inner:focus {
-  border-color: #667eea;
+  border-color: #10b981;
   box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
 }
 
@@ -319,7 +319,7 @@ export default {
   width: 100%;
   height: 50px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #34d399 0%, #0f9d6e 100%);
   border: none;
   font-size: 16px;
   font-weight: bold;
@@ -345,13 +345,13 @@ export default {
 }
 
 .link-btn {
-  color: #667eea;
+  color: #10b981;
   font-weight: bold;
   padding: 0 5px;
 }
 
 .link-btn:hover {
-  color: #764ba2;
+  color: #047857;
 }
 </style>
 

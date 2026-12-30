@@ -13,7 +13,7 @@
               class="nav-menu-list"
               background-color="transparent"
               text-color="#fff"
-              active-text-color="#ffd04b"
+              active-text-color="#eafff5"
               @select="handleMenuSelect"
             >
               <el-menu-item index="home">
@@ -207,7 +207,7 @@ export default {
 }
 
 .header {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #34d399 0%, #0f9d6e 100%);
   box-shadow: 0 2px 12px rgba(0,0,0,.15);
   line-height: 70px;
   position: sticky;

@@ -183,10 +183,10 @@ export default {
 .notify-item .n-content { margin-top: 6px; font-size: 13px; color: #666; line-height: 1.6; }
 .notify-more { text-align: center; color: #bbb; padding: 14px 0; font-size: 12px; }
 .ann-list { margin-bottom: 12px; }
-.ann-item { border: 1px solid #ecf5ff; background: #f4f9ff; border-radius: 6px; padding: 12px 14px; margin-bottom: 10px; }
-.ann-item.unread { border-color: #c6e2ff; }
+.ann-item { border: 1px solid #e8fbf1; background: #f2fbf6; border-radius: 6px; padding: 12px 14px; margin-bottom: 10px; }
+.ann-item.unread { border-color: #b7ecd4; }
 .ann-item .ann-head { display: flex; justify-content: space-between; align-items: center; }
-.ann-item .ann-title { font-size: 14px; font-weight: 600; color: #1f6feb; }
+.ann-item .ann-title { font-size: 14px; font-weight: 600; color: #047857; }
 .ann-item .ann-time { font-size: 12px; color: #a8b6c8; }
 .ann-item .ann-content { margin-top: 6px; font-size: 13px; color: #555; line-height: 1.6; white-space: pre-wrap; }
 .ann-item .ann-foot { text-align: right; margin-top: 4px; }

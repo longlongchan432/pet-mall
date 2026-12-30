@@ -323,7 +323,7 @@ export default {
 <style scoped>
 .product-detail {
   min-height: calc(100vh - 60px);
-  background: #f5f5f5;
+  background: #f3f7f5;
   padding: 20px 0;
 }
 
@@ -365,7 +365,7 @@ export default {
 }
 
 .merchant-info i {
-  color: #409EFF;
+  color: #0f9d6e;
   font-size: 16px;
 }
 

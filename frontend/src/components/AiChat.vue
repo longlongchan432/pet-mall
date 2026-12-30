@@ -823,7 +823,7 @@ export default {
   flex: none;
   object-fit: cover;
   border-radius: 8px;
-  background: #f5f5f5;
+  background: #f3f7f5;
 }
 .ai-card-info { flex: 1; min-width: 0; }
 .ai-card-name {

@@ -335,7 +335,7 @@ export default {
 <style scoped>
 .index {
   min-height: calc(100vh - 60px);
-  background: #f5f5f5;
+  background: #f3f7f5;
 }
 
 /* 轮播图样式 */
@@ -418,7 +418,9 @@ export default {
   margin: 30px 0;
   background: #fff;
   padding: 24px;
-  border-radius: 12px;
+  border-radius: 14px;
+  border: 1px solid #e6f0eb;
+  box-shadow: 0 6px 18px rgba(16, 120, 87, .08);
 }
 .seckill-section .section-title { margin-bottom: 20px; }
 .seckill-section-tip {
@@ -426,8 +428,8 @@ export default {
 }
 .seckill-grid { display: flex; gap: 14px; overflow-x: auto; padding-bottom: 6px; }
 .seckill-card {
-  flex: 0 0 180px; cursor: pointer; border: 1px solid #f0f0f0;
-  border-radius: 8px; overflow: hidden; transition: box-shadow .2s;
+  flex: 0 0 180px; cursor: pointer; border: 1px solid #e6f0eb;
+  border-radius: 12px; overflow: hidden; transition: box-shadow .2s;
 }
 .seckill-card:hover { box-shadow: 0 4px 14px rgba(0,0,0,.12); }
 .seckill-card-img { position: relative; height: 150px; background: #f8f8f8; }
@@ -454,8 +456,9 @@ export default {
   margin: 40px 0;
   background: #fff;
   padding: 30px;
-  border-radius: 12px;
-  box-shadow: 0 2px 8px rgba(0,0,0,.08);
+  border-radius: 14px;
+  border: 1px solid #e6f0eb;
+  box-shadow: 0 6px 18px rgba(16, 120, 87, .08);
 }
 
 .section-title {
@@ -467,7 +470,7 @@ export default {
   color: #333;
   margin-bottom: 30px;
   padding-bottom: 15px;
-  border-bottom: 3px solid #667eea;
+  border-bottom: 3px solid #10b981;
 }
 
 .section-title i {
@@ -524,8 +527,9 @@ export default {
   background: #fff;
   margin: 20px 0;
   padding: 20px;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0,0,0,.08);
+  border-radius: 14px;
+  border: 1px solid #e6f0eb;
+  box-shadow: 0 6px 18px rgba(16, 120, 87, .08);
 }
 
 .category-title {
@@ -541,7 +545,7 @@ export default {
 }
 
 .category-title i {
-  color: #409EFF;
+  color: #0f9d6e;
   font-size: 18px;
 }
 
@@ -563,16 +567,16 @@ export default {
 }
 
 .category-item:hover {
-  background: #ecf5ff;
-  color: #409EFF;
-  border-color: #b3d8ff;
+  background: #e8fbf1;
+  color: #0f9d6e;
+  border-color: #b7ecd4;
 }
 
 .category-item.active {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #34d399 0%, #0f9d6e 100%);
   color: #fff;
   border-color: transparent;
-  box-shadow: 0 2px 8px rgba(102, 126, 234, 0.4);
+  box-shadow: 0 4px 12px rgba(16, 185, 129, 0.32);
 }
 
 .product-list {
@@ -593,19 +597,19 @@ export default {
 
 .product-card {
   background: #fff;
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
   margin-bottom: 20px;
   cursor: pointer;
   transition: all 0.3s;
-  box-shadow: 0 2px 8px rgba(0,0,0,.08);
-  border: 1px solid #f0f0f0;
+  box-shadow: 0 6px 18px rgba(16, 120, 87, .08);
+  border: 1px solid #e6f0eb;
 }
 
 .product-card:hover {
-  box-shadow: 0 8px 24px rgba(0,0,0,.15);
+  box-shadow: 0 12px 28px rgba(16, 120, 87, .18);
   transform: translateY(-4px);
-  border-color: #409EFF;
+  border-color: #10b981;
 }
 
 .product-image {

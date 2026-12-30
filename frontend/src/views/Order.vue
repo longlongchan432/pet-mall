@@ -290,7 +290,7 @@ export default {
 <style scoped>
 .order {
   min-height: calc(100vh - 60px);
-  background: #f5f5f5;
+  background: #f3f7f5;
   padding: 20px 0;
 }
 
@@ -312,7 +312,7 @@ export default {
 }
 
 .balance-tip a {
-  color: #409eff;
+  color: #0f9d6e;
 }
 
 .pay-option {

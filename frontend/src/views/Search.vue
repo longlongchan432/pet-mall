@@ -155,7 +155,7 @@ export default {
 <style scoped>
 .search {
   min-height: calc(100vh - 60px);
-  background: #f5f5f5;
+  background: #f3f7f5;
   padding: 20px 0;
 }
 

@@ -1,0 +1,110 @@
+/*
+ * 薄荷宠物风主题（C 端商城）
+ * 只改视觉：主色、圆角、阴影、背景；不动业务逻辑。
+ * 引入顺序：element-ui 样式 → common.css → 本文件（必须最后）。
+ */
+:root {
+  --pm-primary: #10b981;
+  --pm-primary-light: #34d399;
+  --pm-primary-dark: #047857;
+  --pm-primary-soft: #e8fbf1;
+  --pm-page-bg: #f3f7f5;
+  --pm-card-radius: 14px;
+  --pm-card-shadow: 0 6px 18px rgba(16, 120, 87, 0.08);
+  --pm-border: #e6f0eb;
+}
+
+body {
+  background-color: var(--pm-page-bg);
+}
+
+/* ── 按钮 ─────────────────────────────────────────────── */
+.el-button--primary {
+  background: var(--pm-primary);
+  border-color: var(--pm-primary);
+}
+.el-button--primary:hover,
+.el-button--primary:focus {
+  background: var(--pm-primary-light);
+  border-color: var(--pm-primary-light);
+}
+.el-button--primary:active {
+  background: var(--pm-primary-dark);
+  border-color: var(--pm-primary-dark);
+}
+.el-button--primary.is-plain {
+  color: var(--pm-primary-dark);
+  background: var(--pm-primary-soft);
+  border-color: #b7ecd4;
+}
+.el-button--primary.is-plain:hover,
+.el-button--primary.is-plain:focus {
+  background: var(--pm-primary);
+  border-color: var(--pm-primary);
+  color: #fff;
+}
+.el-button--text { color: var(--pm-primary-dark); }
+.el-button--text:hover, .el-button--text:focus { color: var(--pm-primary); }
+.el-button--danger { background: #ef5350; border-color: #ef5350; }
+
+/* ── 输入类 ───────────────────────────────────────────── */
+.el-input__inner:hover,
+.el-textarea__inner:hover { border-color: #b7ecd4; }
+.el-input__inner:focus,
+.el-textarea__inner:focus { border-color: var(--pm-primary); }
+.el-select .el-input.is-focus .el-input__inner { border-color: var(--pm-primary); }
+.el-select-dropdown__item.selected { color: var(--pm-primary-dark); font-weight: 600; }
+
+/* ── 勾选 / 单选 / 开关 ───────────────────────────────── */
+.el-checkbox__input.is-checked .el-checkbox__inner,
+.el-checkbox__input.is-indeterminate .el-checkbox__inner {
+  background-color: var(--pm-primary);
+  border-color: var(--pm-primary);
+}
+.el-checkbox__input.is-checked + .el-checkbox__label { color: var(--pm-primary-dark); }
+.el-radio__input.is-checked .el-radio__inner {
+  background: var(--pm-primary);
+  border-color: var(--pm-primary);
+}
+.el-radio__input.is-checked + .el-radio__label { color: var(--pm-primary-dark); }
+.el-switch.is-checked .el-switch__core {
+  background-color: var(--pm-primary);
+  border-color: var(--pm-primary);
+}
+
+/* ── 分页 / 标签页 / 步骤条 ───────────────────────────── */
+.el-pagination.is-background .el-pager li:not(.disabled).active {
+  background-color: var(--pm-primary);
+  color: #fff;
+}
+.el-pagination.is-background .el-pager li:not(.disabled):hover { color: var(--pm-primary-dark); }
+.el-pager li.active, .el-pager li:hover { color: var(--pm-primary-dark); }
+.el-tabs__item:hover { color: var(--pm-primary-dark); }
+.el-tabs__item.is-active { color: var(--pm-primary-dark); }
+.el-tabs__active-bar { background-color: var(--pm-primary); }
+.el-step__head.is-finish { color: var(--pm-primary-dark); border-color: var(--pm-primary-dark); }
+.el-step__title.is-finish, .el-step__description.is-finish { color: var(--pm-primary-dark); }
+.el-step__head.is-process { color: var(--pm-primary); border-color: var(--pm-primary); }
+.el-step__title.is-process { color: var(--pm-primary-dark); }
+
+/* ── 表格 / 弹窗 ──────────────────────────────────────── */
+.el-table th.el-table__cell { background: #f6fbf8; color: #4b6b5e; font-weight: 600; }
+.el-table--enable-row-hover .el-table__body tr:hover > td.el-table__cell { background: #f4fbf7; }
+.el-dialog { border-radius: var(--pm-card-radius); }
+.el-dialog__header { font-weight: 600; }
+.el-card { border: 0; border-radius: var(--pm-card-radius); box-shadow: var(--pm-card-shadow); }
+.el-loading-spinner .path { stroke: var(--pm-primary); }
+.el-loading-spinner .el-loading-text { color: var(--pm-primary-dark); }
+
+/* ── 消息提示 ─────────────────────────────────────────── */
+.el-message--success .el-message__icon { color: var(--pm-primary); }
+.el-tag--success { background: var(--pm-primary-soft); border-color: #b7ecd4; color: var(--pm-primary-dark); }
+.el-tag--primary { background: var(--pm-primary-soft); border-color: #b7ecd4; color: var(--pm-primary-dark); }
+
+/* ── 通用卡片：页面里自绘的白色块 ─────────────────────── */
+.pm-card {
+  background: #fff;
+  border-radius: var(--pm-card-radius);
+  border: 1px solid var(--pm-border);
+  box-shadow: var(--pm-card-shadow);
+}
