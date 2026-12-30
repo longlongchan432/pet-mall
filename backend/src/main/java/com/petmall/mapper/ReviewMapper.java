@@ -47,10 +47,11 @@ public interface ReviewMapper {
     );
 
     /**
-     * 站内信补漏候选：最近已审核（通过/拒绝）的评价。
-     * review 表没有 update_time，只能按 id 倒序取一批，靠通知唯一键幂等去重。
+     * 站内信补漏候选：一段时间内新提交并已审核（通过/拒绝）的评价。
+     * review 表没有 update_time，用 create_time 近似（审核通常紧跟提交），
+     * 必须带时间窗——否则会把几周前的历史评价一次性补发，变成对老用户的骚扰。
      */
-    List<Review> selectAuditedForRepair(@Param("limit") int limit);
+    List<Review> selectAuditedForRepair(@Param("since") java.util.Date since, @Param("limit") int limit);
 }
 
 

@@ -120,10 +120,12 @@
         WHERE id = #{id}
     </update>
 
-    <!-- 站内信补漏：最近已审核的评价（status 1通过 / 2拒绝），按 id 倒序取一批靠唯一键去重 -->
+    <!-- 站内信补漏：时间窗内新提交且已审核的评价。必须带 create_time 窗口，
+         否则会把历史存量评价一次性补发（实测一次刷了 46 条，纯骚扰） -->
     <select id="selectAuditedForRepair" resultMap="BaseResultMap">
         SELECT * FROM review
         WHERE status IN ('1', '2')
+          AND create_time &gt;= #{since}
         ORDER BY id DESC
         LIMIT #{limit}
     </select>

@@ -58,7 +58,7 @@ class NotifyTasksTest {
                 order(5L, 3),   // 正常收货：没有对应通知类型，不该补
                 order(6L, 4))); // 已取消：分不清超时还是买家主动，补了会误报，不补
         when(rechargeRecordMapper.selectPaidSince(any(), anyInt())).thenReturn(Collections.emptyList());
-        when(reviewMapper.selectAuditedForRepair(anyInt())).thenReturn(Collections.emptyList());
+        when(reviewMapper.selectAuditedForRepair(any(), anyInt())).thenReturn(Collections.emptyList());
 
         tasks.repairMissed();
 
@@ -78,12 +78,27 @@ class NotifyTasksTest {
         rv.setId(7L);
         when(orderMapper.selectRepairCandidates(any(), anyInt())).thenReturn(Collections.emptyList());
         when(rechargeRecordMapper.selectPaidSince(any(), anyInt())).thenReturn(Collections.singletonList(r));
-        when(reviewMapper.selectAuditedForRepair(anyInt())).thenReturn(Collections.singletonList(rv));
+        when(reviewMapper.selectAuditedForRepair(any(), anyInt())).thenReturn(Collections.singletonList(rv));
 
         tasks.repairMissed();
 
         verify(notifyService).handle(argThat(e -> "RECHARGE_SUCCESS".equals(e.getType()) && e.getBizId() == 9L));
         verify(notifyService).handle(argThat(e -> "REVIEW_AUDITED".equals(e.getType()) && e.getBizId() == 7L));
+    }
+
+    @Test
+    void repairMissed_limitsReviewScanToTimeWindow() {
+        // 不带时间窗会把历史存量评价一次性补发（线上实测刷了 46 条骚扰通知）
+        when(orderMapper.selectRepairCandidates(any(), anyInt())).thenReturn(Collections.emptyList());
+        when(rechargeRecordMapper.selectPaidSince(any(), anyInt())).thenReturn(Collections.emptyList());
+        when(reviewMapper.selectAuditedForRepair(any(), anyInt())).thenReturn(Collections.emptyList());
+
+        tasks.repairMissed();
+
+        ArgumentCaptor<java.util.Date> since = ArgumentCaptor.forClass(java.util.Date.class);
+        verify(reviewMapper).selectAuditedForRepair(since.capture(), anyInt());
+        long ageMinutes = (System.currentTimeMillis() - since.getValue().getTime()) / 60000L;
+        assertEquals(120, ageMinutes, 3);   // 最近 2 小时窗口
     }
 
     @Test

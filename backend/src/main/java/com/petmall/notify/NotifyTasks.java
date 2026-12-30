@@ -110,8 +110,9 @@ public class NotifyTasks {
                 notifyService.handle(NotifyEvent.of(NotifyType.RECHARGE_SUCCESS, "recharge", r.getId()));
                 scanned++;
             }
-            // review 表没有 update_time，只能按 id 倒序取一批，重复的部分由唯一键吃掉
-            for (Review r : reviewMapper.selectAuditedForRepair(50)) {
+            // review 表没有 update_time，用 create_time 近似；必须带 2 小时窗口，
+            // 否则历史存量评价会被一次性补发（实测刷了 46 条"评价已通过"，纯骚扰）
+            for (Review r : reviewMapper.selectAuditedForRepair(since, 50)) {
                 notifyService.handle(NotifyEvent.of(NotifyType.REVIEW_AUDITED, "review", r.getId()));
                 scanned++;
             }
