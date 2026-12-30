@@ -1,6 +1,6 @@
 ========================================
-宠旅驿站 · 虚拟机七容器启动说明
-（六个 petmall-* + milvus-standalone）
+宠旅驿站 · 虚拟机八容器启动说明
+（七个 petmall-* + milvus-standalone）
 ========================================
 
 【日常启动（容器还在，只是 Exited）】
@@ -9,12 +9,17 @@
 
 验证：
 
-    docker compose ps          # 七行全显示 Up 即成功（含 milvus-standalone）
+    docker compose ps          # 八行全显示 Up 即成功（含 milvus-standalone）
 
 说明：
-- 七个容器都由 docker compose 管理：petmall-backend / petmall-web /
-  petmall-admin / petmall-ai / petmall-mysql / petmall-redis + milvus-standalone。
+- 八个容器都由 docker compose 管理：petmall-backend / petmall-web /
+  petmall-merchant / petmall-admin / petmall-ai / petmall-mysql /
+  petmall-redis + milvus-standalone。
   Milvus 名字没有 petmall 前缀，但它也在 compose 里，一条命令一起起。
+- 三个前端分工：
+    petmall-web       :8081  商城（买家）
+    petmall-admin     :8083  后台管理（仅管理员 role=2）
+    petmall-merchant  :8084  商家中心（仅商家 role=1）
 - cpolar 已设置开机自启（systemctl is-enabled cpolar = enabled），
   不用手动开；支付宝沙箱回调靠它把公网请求转到本机 8080。
 - 容器是 stop 停下来的（不是 down 删除），所以 start 直接拉起，
@@ -30,6 +35,11 @@
 环境变量 / Dockerfile 需要重建时用。会重新创建并启动容器。
 Milvus 的数据在宿主机 /root/volumes/milvus（bind mount），重建容器不丢。
 
+【只重建某个前端（改完代码传了 dist 之后）】
+
+    cd /opt/pet-mall
+    docker compose up -d --build petmall-web        # 或 petmall-admin / petmall-merchant
+
 【停止（只停不删）】
 
     cd /opt/pet-mall && docker compose stop
@@ -39,17 +49,17 @@ Milvus 的数据在宿主机 /root/volumes/milvus（bind mount），重建容器
 
 【宿主机依赖】
 
-- /srv/petmall/upload/ ：67 张图片，后端容器写、前端两个 nginx 只读。
-  这是共享目录，不是服务，别删。
 - /root/volumes/milvus/ ：RAG 向量数据（约 77MB），Milvus 容器读写，
   bind mount，删容器不删数据。
-- 原生 nginx（80 端口）：容器化后已不再需要（图片由容器自己的 nginx
-  从共享目录直出）。它和 3 个原生 Redis（6379/6380/6381）是别的项目的，
-  没动过，也不用管。
+- 图片已全部迁到阿里云 OSS（2026-12-29 起），虚拟机不再有
+  /srv/petmall/upload 共享目录，也不需要给图片单独配 nginx location。
+- 原生 nginx（80 端口）与 3 个原生 Redis（6379/6380/6381）是别的项目的，
+  本项目不依赖，也不用管。
 
 【完整启动顺序（每次开虚拟机）】
 
     1. cpolar       —— 已开机自启，无需操作
-    2. 七个容器     —— cd /opt/pet-mall && docker compose start
+    2. 八个容器     —— cd /opt/pet-mall && docker compose start
     3. 打开浏览器   —— http://192.168.100.129:8081 （商城）
-                       http://192.168.100.129:8083 （后台）
+                       http://192.168.100.129:8084 （商家中心）
+                       http://192.168.100.129:8083 （后台管理）

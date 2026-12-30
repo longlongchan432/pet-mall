@@ -132,9 +132,7 @@ Write-Host '[2/6] 后端 API :8080' -ForegroundColor White
 if (Test-Port 8080) {
     Show-Skip '后端' 8080
 } else {
-    # 本地开发走 local 存储：没有那台 Ubuntu 文件服务器时 sftp 会启动失败
-    $env:FILE_STORAGE_TYPE = 'local'
-    $env:FILE_UPLOAD_PATH  = (Join-Path $Root 'petmall\upload') + '\'
+    # 图片统一走阿里云 OSS：没有凭据也能启动，只是上传会返回提示
     Start-App 'backend' $Mvn @('spring-boot:run') (Join-Path $Root 'backend')
     Wait-Port 'backend' 8080 180 | Out-Null
 }
