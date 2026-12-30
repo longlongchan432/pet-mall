@@ -55,10 +55,18 @@ public class OrderServiceImpl implements OrderService {
     private AlipayGateway alipayGateway;
     @Autowired
     private com.petmall.service.NotifyService notifyService;
+    /** 余额支付密码失败计数（支付宝/银联是各自渠道验证，不存在本站密码） */
+    @Autowired
+    private org.redisson.api.RedissonClient redisson;
 
     // 待支付订单超时时间（分钟），可用 application.yml 的 order.pay.timeout-minutes 调整
     @Value("${order.pay.timeout-minutes:30}")
     private int payTimeoutMinutes;
+
+    /** 支付密码连续错误上限与锁定时间（仅余额支付用得上本站密码） */
+    private static final int PWD_MAX_FAIL = 5;
+    private static final long PWD_LOCK_SECONDS = 15 * 60L;
+    private static final String PWD_FAIL_KEY = "petmall:pay:pwd-fail:";
 
     @Override
     @Transactional
@@ -285,11 +293,17 @@ public class OrderServiceImpl implements OrderService {
             if (password == null) {
                 throw new RuntimeException("请输入密码");
             }
+            // 暴力破解防护：连续错 5 次锁 15 分钟（按账号锁，换设备/换订单也绕不过去）
+            if (isPayPasswordLocked(order.getUserId())) {
+                throw new RuntimeException("支付密码错误次数过多，请 15 分钟后再试");
+            }
             // 密码需要MD5加密后比较
             String hashedPassword = org.springframework.util.DigestUtils.md5DigestAsHex(password.getBytes());
             if (!hashedPassword.equals(user.getPassword())) {
+                markPayPasswordFail(order.getUserId());
                 throw new RuntimeException("密码错误");
             }
+            resetPayPasswordFail(order.getUserId());
             // 条件扣款：并发下两个订单同时通过上面的余额校验是可能的，
             // 真正防超扣的是这条带余额判断的 UPDATE（返回 0 = 余额已被别处花掉）
             if (userMapper.deductBalance(order.getUserId(), paidAmount) == 0) {
@@ -518,6 +532,8 @@ public class OrderServiceImpl implements OrderService {
         }
         // 通知商家：这单不用发了
         notifyService.publish(com.petmall.notify.NotifyType.ORDER_CANCELLED_TO_MERCHANT, "order", orderId);
+        // 取消退券（退款不退券）：钱已经按券后价退给用户，券就不该再回来
+        couponService.releaseCoupon(orderId);
         cacheListHelper.invalidateAfterCommit("order");
         cacheListHelper.invalidateAfterCommit("product");   // 库存回补了，商品列表不能还显示售罄
         return true;
@@ -729,6 +745,38 @@ public class OrderServiceImpl implements OrderService {
             return 2;
         }
         return 1;
+    }
+
+    /** 余额支付密码是否已被锁定。Redis 异常时降级为不锁，绝不因为计数组件挂了挡住正常支付。 */
+    private boolean isPayPasswordLocked(Long userId) {
+        try {
+            org.redisson.api.RBucket<Integer> bucket = redisson.getBucket(PWD_FAIL_KEY + userId);
+            Integer fails = bucket.get();
+            return fails != null && fails >= PWD_MAX_FAIL;
+        } catch (Exception e) {
+            log.debug("读取支付密码失败次数异常，降级放行: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private void markPayPasswordFail(Long userId) {
+        try {
+            org.redisson.api.RBucket<Integer> bucket = redisson.getBucket(PWD_FAIL_KEY + userId);
+            Integer fails = bucket.get();
+            int next = (fails == null ? 0 : fails) + 1;
+            // 每次错误都重置 TTL：连续错才锁，零散错会自动过期
+            bucket.set(next, PWD_LOCK_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception e) {
+            log.debug("记录支付密码失败次数异常: {}", e.getMessage());
+        }
+    }
+
+    private void resetPayPasswordFail(Long userId) {
+        try {
+            redisson.getBucket(PWD_FAIL_KEY + userId).delete();
+        } catch (Exception e) {
+            log.debug("清空支付密码失败次数异常: {}", e.getMessage());
+        }
     }
 }
 

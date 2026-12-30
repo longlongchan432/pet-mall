@@ -31,6 +31,13 @@
         WHERE id = #{id} AND status = 0
     </update>
 
+    <!-- 订单取消：把这张单占用的券退回未使用状态（退款不退券，只有取消才退） -->
+    <update id="releaseByOrderId">
+        UPDATE coupon_user
+        SET status = 0, order_id = NULL, use_time = NULL, update_time = NOW()
+        WHERE order_id = #{orderId} AND status = 1
+    </update>
+
     <select id="selectByUserAndCoupon" resultMap="BaseResultMap">
         SELECT * FROM coupon_user WHERE user_id = #{userId} AND coupon_id = #{couponId} LIMIT 1
     </select>

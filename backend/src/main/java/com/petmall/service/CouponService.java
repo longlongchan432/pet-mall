@@ -16,4 +16,10 @@ public interface CouponService {
     BigDecimal applyCoupon(BigDecimal amount, Long couponUserId, Long userId);
     // 支付成功后标记券已用
     void useCoupon(Long couponUserId, Long orderId);
+
+    /**
+     * 订单取消时退还该订单占用的券（回到未使用，可再次使用）。
+     * 退款（商家同意退回钱）不退券——钱已经按券后价退给用户了。
+     */
+    void releaseCoupon(Long orderId);
 }

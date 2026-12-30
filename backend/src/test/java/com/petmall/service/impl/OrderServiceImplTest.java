@@ -77,6 +77,9 @@ class OrderServiceImplTest {
     /** 秒杀活动表：秒杀订单的价格只从这张表取，不信前端 */
     @Mock
     private com.petmall.mapper.SeckillActivityMapper activityMapper;
+    /** 支付密码失败计数走 Redis；未 stub 时读取会抛异常，代码里降级为"不锁"，不影响用例 */
+    @Mock
+    private org.redisson.api.RedissonClient redisson;
 
     @InjectMocks
     private OrderServiceImpl orderService;

@@ -5,6 +5,8 @@ import com.petmall.entity.CouponUser;
 import com.petmall.mapper.CouponMapper;
 import com.petmall.mapper.CouponUserMapper;
 import com.petmall.service.CouponService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,6 +16,8 @@ import java.util.*;
 
 @Service
 public class CouponServiceImpl implements CouponService {
+    private static final Logger log = LoggerFactory.getLogger(CouponServiceImpl.class);
+
     @Autowired
     private CouponMapper couponMapper;
     @Autowired
@@ -110,5 +114,15 @@ public class CouponServiceImpl implements CouponService {
     public void useCoupon(Long couponUserId, Long orderId) {
         if (couponUserId == null) return;
         couponUserMapper.markUsed(couponUserId, orderId);
+    }
+
+    @Override
+    @Transactional
+    public void releaseCoupon(Long orderId) {
+        if (orderId == null) return;
+        int released = couponUserMapper.releaseByOrderId(orderId);
+        if (released > 0) {
+            log.info("订单 {} 取消，已退还 {} 张优惠券", orderId, released);
+        }
     }
 }
