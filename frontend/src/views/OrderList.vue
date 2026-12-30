@@ -59,7 +59,8 @@
                   <el-button v-if="order.status === 3 && (order.orderItems || []).length" type="primary" plain :disabled="!hasUnreviewed(order)" @click="openOrderReview(order)">
                     {{ hasUnreviewed(order) ? '评价' : '已全部评价' }}
                   </el-button>
-                  <el-button v-if="order.status === 3" type="warning" @click="refundOrder(order.id)">申请退款</el-button>
+                  <!-- 已支付未退款的都能申请退款：待发货/待收货/已完成（取消只针对待支付，且不退钱） -->
+                  <el-button v-if="canRefund(order)" type="warning" @click="refundOrder(order.id)">申请退款</el-button>
                   <span v-if="order.status === 5" class="refund-status">等待商家处理退款</span>
                   <span v-if="order.status === 6" class="refund-status refunded">退款已完成</span>
                 </div>
@@ -226,6 +227,10 @@ export default {
     },
     hasUnreviewed(order) {
       return (order.orderItems || []).some(it => !this.isReviewed(order.id, it.productId))
+    },
+    /** 已支付且未退款：待发货(1)/待收货(2)/已完成(3) 都能申请退款 */
+    canRefund(order) {
+      return [1, 2, 3].indexOf(order.status) !== -1
     },
     // 图片统一存 OSS，字段本身就是完整 URL（2026-12-29 起）；空值给默认图
     getImageUrl(imagePath) {

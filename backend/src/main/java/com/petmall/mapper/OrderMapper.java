@@ -39,7 +39,6 @@ public interface OrderMapper {
     // —— 状态机并发保护：条件更新，返回 0 表示状态已被别的请求改掉 ——
     int payIfUnpaid(@Param("id") Long id, @Param("payTime") Date payTime);
     int cancelIfUnpaid(@Param("id") Long id);
-    int cancelIfNotFinished(@Param("id") Long id);
     /** 超时未支付的订单 id（供定时任务扫描）。 */
     List<Long> selectExpiredUnpaidIds(@Param("deadline") Date deadline);
 }

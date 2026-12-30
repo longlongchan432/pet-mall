@@ -19,6 +19,11 @@ public interface UserMapper {
     int updatePassword(@Param("id") Long id, @Param("password") String password);
     int updateStatus(@Param("id") Long id, @Param("status") Integer status);
     int updateBalance(@Param("id") Long id, @Param("amount") java.math.BigDecimal amount);
+    /**
+     * 条件扣款：余额不足时返回 0，不会把余额扣成负数。
+     * 先查余额再无条件扣减在并发下会超扣（两个请求同时通过校验），必须由 DB 兜底。
+     */
+    int deductBalance(@Param("id") Long id, @Param("amount") java.math.BigDecimal amount);
     long countUsers(@Param("role") Integer role);
 }
 

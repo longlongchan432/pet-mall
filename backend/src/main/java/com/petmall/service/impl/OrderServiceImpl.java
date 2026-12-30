@@ -38,6 +38,8 @@ public class OrderServiceImpl implements OrderService {
     @Autowired
     private CartMapper cartMapper;
     @Autowired
+    private SeckillActivityMapper activityMapper;   // 秒杀订单的价格只从活动表取，不信前端
+    @Autowired
     private ProductMapper productMapper;
     @Autowired
     private PaymentMapper paymentMapper;
@@ -61,6 +63,9 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional
     public Order createOrder(Order order) {
+        if (order.getOrderItems() == null || order.getOrderItems().isEmpty()) {
+            throw new RuntimeException("订单里没有商品");
+        }
         String orderNo = "PT" + System.currentTimeMillis() + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         order.setOrderNo(orderNo);
         order.setStatus(0); // 待支付
@@ -68,19 +73,52 @@ public class OrderServiceImpl implements OrderService {
 
         BigDecimal totalAmount = BigDecimal.ZERO;
         Long merchantId = null;
+        SeckillActivity activity = order.getActivityId() == null ? null
+                : activityMapper.selectById(order.getActivityId());
         for (OrderItem item : order.getOrderItems()) {
-            Product product = productMapper.selectById(item.getProductId());
-            if (product == null || product.getStock() < item.getQuantity()) {
-                throw new RuntimeException("商品不存在或库存不足");
+            if (item.getProductId() == null) {
+                throw new RuntimeException("订单商品参数不完整");
             }
+            // 数量必须是正整数：负数会让小计变负、更新库存时反而加库存（等于凭空造货+倒贴钱）
+            if (item.getQuantity() == null || item.getQuantity() <= 0) {
+                throw new RuntimeException("购买数量必须大于 0");
+            }
+            if (item.getQuantity() > 999) {
+                throw new RuntimeException("单个商品一次最多购买 999 件");
+            }
+            Product product = productMapper.selectById(item.getProductId());
+            if (product == null) {
+                throw new RuntimeException("商品不存在");
+            }
+            if (product.getStatus() == null || product.getStatus() != 1) {
+                throw new RuntimeException("商品「" + product.getName() + "」已下架，无法下单");
+            }
+            if (product.getStock() == null || product.getStock() < item.getQuantity()) {
+                throw new RuntimeException("商品库存不足：" + product.getName());
+            }
+            // 一个订单只能属于一个商家：否则 merchant_id 只记了第一家，其余商家永远看不到这笔订单
             if (merchantId == null) {
                 merchantId = product.getMerchantId();
+            } else if (!merchantId.equals(product.getMerchantId())) {
+                throw new RuntimeException("一个订单只能购买同一商家的商品，请分开下单");
             }
             item.setOrderNo(orderNo);
             item.setProductName(product.getName());
             item.setProductImage(product.getImage());
-            // 秒杀价优先；普通订单 overridePrice 为 null，行为不变
-            BigDecimal unitPrice = item.getOverridePrice() != null ? item.getOverridePrice() : product.getPrice();
+            // 价格只认服务端：普通订单用商品现价；秒杀订单用活动表里的秒杀价。
+            // 绝不采信前端传的 overridePrice（否则任何人传 0.01 就能把商品买走）
+            BigDecimal unitPrice = product.getPrice();
+            if (activity != null) {
+                if (!product.getId().equals(activity.getProductId())
+                        || activity.getSeckillPrice() == null) {
+                    throw new RuntimeException("秒杀活动与商品不匹配");
+                }
+                if (activity.getEndTime() != null && activity.getEndTime().before(new Date())) {
+                    throw new RuntimeException("秒杀活动已结束");
+                }
+                unitPrice = activity.getSeckillPrice();
+            }
+            item.setOverridePrice(unitPrice);
             item.setPrice(unitPrice);
             item.setSubtotal(unitPrice.multiply(new BigDecimal(item.getQuantity())));
             item.setCreateTime(new Date());
@@ -252,7 +290,11 @@ public class OrderServiceImpl implements OrderService {
             if (!hashedPassword.equals(user.getPassword())) {
                 throw new RuntimeException("密码错误");
             }
-            userMapper.updateBalance(order.getUserId(), paidAmount.negate());
+            // 条件扣款：并发下两个订单同时通过上面的余额校验是可能的，
+            // 真正防超扣的是这条带余额判断的 UPDATE（返回 0 = 余额已被别处花掉）
+            if (userMapper.deductBalance(order.getUserId(), paidAmount) == 0) {
+                throw new RuntimeException("余额不足，请先充值");
+            }
         }
 
         // 一单只允许一条支付记录：如果之前发起过支付宝（待支付），直接复用并改成本次余额支付，
@@ -453,8 +495,10 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional
     public boolean cancelOrder(Long orderId) {
-        // 条件更新：只有 status<3 才能取消；返回 0 说明已取消/已完成，避免重复回补库存
-        if (orderMapper.cancelIfNotFinished(orderId) == 0) {
+        // 只允许取消“待支付”订单。以前允许 status<3 取消，导致已付款（待发货/待收货）的订单
+        // 也能被取消：状态变已取消、库存回补，但钱不退、支付记录还是已支付，用户钱货两空。
+        // 已支付的必须走申请退款（refundOrder）。
+        if (orderMapper.cancelIfUnpaid(orderId) == 0) {
             return false;
         }
 
@@ -462,6 +506,13 @@ public class OrderServiceImpl implements OrderService {
         List<OrderItem> items = orderItemMapper.selectByOrderId(orderId);
         for (OrderItem item : items) {
             productMapper.updateStock(item.getProductId(), item.getQuantity());
+        }
+        // 订单已取消，收银台那边的待支付单必须一并关掉，否则用户还能继续付款
+        Order cancelled = orderMapper.selectById(orderId);
+        Payment pending = paymentMapper.selectByOrderId(orderId);
+        if (cancelled != null && pending != null && Integer.valueOf(0).equals(pending.getStatus())
+                && Integer.valueOf(1).equals(pending.getPaymentMethod()) && alipayProperties.isReady()) {
+            alipayGateway.close(cancelled.getOrderNo());
         }
         // 通知商家：这单不用发了
         notifyService.publish(com.petmall.notify.NotifyType.ORDER_CANCELLED_TO_MERCHANT, "order", orderId);
@@ -569,7 +620,10 @@ public class OrderServiceImpl implements OrderService {
     @Transactional
     public boolean refundOrder(Long orderId) {
         Order order = orderMapper.selectById(orderId);
-        if (order == null || order.getStatus() != 3) {
+        // 已支付且还没退款/退款中就可以申请：待发货(1)、待收货(2)、已完成(3)。
+        // 以前只允许已完成，导致"付了钱还没发货"的用户既不能取消（取消不退钱）也不能退款。
+        if (order == null || order.getStatus() == null
+                || (order.getStatus() != 1 && order.getStatus() != 2 && order.getStatus() != 3)) {
             return false;
         }
         order.setStatus(5); // 退款中
@@ -578,7 +632,7 @@ public class OrderServiceImpl implements OrderService {
         if (ok) {
             // 通知商家来处理退款（afterCommit）
             notifyService.publish(com.petmall.notify.NotifyType.REFUND_APPLIED, "order", orderId);
-            cacheListHelper.invalidateAfterCommit("order");   // 3→5，列表要显示"退款中"
+            cacheListHelper.invalidateAfterCommit("order");   // 1/2/3→5，列表要显示"退款中"
         }
         return ok;
     }
@@ -617,6 +671,10 @@ public class OrderServiceImpl implements OrderService {
                     // 退款失败必须抛异常回滚：订单留在“退款中”让商家重试，不能先把状态和库存改了
                     throw new RuntimeException("支付宝退款失败，请稍后重试或联系客服");
                 }
+            } else if (method == 5) {
+                // 银联退款没接自动接口（docs/unionpay-v1.md 明确不做）。绝不能像以前那样
+                // 落到下面的"退余额"分支——银联那边一分没退，平台凭空给用户加钱。
+                throw new RuntimeException("银联订单需在银联商户后台退款，暂不支持自动退款，请联系管理员");
             } else {
                 userMapper.updateBalance(order.getUserId(), refundAmount);
             }
@@ -632,23 +690,43 @@ public class OrderServiceImpl implements OrderService {
             order.setUpdateTime(new Date());
             orderMapper.update(order);
 
-            // 4. 恢复库存
-            List<OrderItem> items = orderItemMapper.selectByOrderId(orderId);
-            for (OrderItem item : items) {
-                productMapper.updateStock(item.getProductId(), item.getQuantity());
+            // 4. 只有"还没发货"才回补库存：已发货的货在买家手上，回补会让库存虚增
+            if (order.getShipTime() == null) {
+                List<OrderItem> items = orderItemMapper.selectByOrderId(orderId);
+                for (OrderItem item : items) {
+                    productMapper.updateStock(item.getProductId(), item.getQuantity());
+                }
+            } else {
+                log.info("订单 {} 已发货，退款不回补库存（货在买家手上）", order.getOrderNo());
             }
         } else {
-            // 商家拒绝退款，恢复订单状态为已完成
-            order.setStatus(3); // 已完成
+            // 商家拒绝退款：按订单原来的进度恢复，不能一律当"已完成"
+            order.setStatus(originalStatusBeforeRefund(order));
             order.setUpdateTime(new Date());
             orderMapper.update(order);
         }
         // 通知买家退款结果（同意→已退回 / 拒绝→未通过），消费端按最新状态生成文案
         notifyService.publish(com.petmall.notify.NotifyType.REFUND_FINISHED, "order", orderId);
-        // 退款结果改的是买家侧的订单状态（5→6 或 5→3），列表缓存必须跟着失效；同意时还回补了库存
+        // 退款结果改的是买家侧的订单状态（5→6 或 5→1/2/3），列表缓存必须跟着失效；同意且未发货时还回补了库存
         cacheListHelper.invalidateAfterCommit("order");
         cacheListHelper.invalidateAfterCommit("product");
         return true;
+    }
+
+    /**
+     * 退款被拒后该回到哪个状态。
+     *
+     * <p>申请退款时只把 status 改成了 5，原状态没落库，只能靠时间戳推断：
+     * 有收货时间=已完成(3)，有发货时间=待收货(2)，都没有=待发货(1)。
+     */
+    private int originalStatusBeforeRefund(Order order) {
+        if (order.getReceiveTime() != null) {
+            return 3;
+        }
+        if (order.getShipTime() != null) {
+            return 2;
+        }
+        return 1;
     }
 }
 

@@ -25,15 +25,18 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -71,18 +74,16 @@ class OrderServiceImplTest {
     /** 列表缓存也是旁路：状态变更后只负责失效，不参与业务结果 */
     @Mock
     private com.petmall.common.CacheListHelper cacheListHelper;
+    /** 秒杀活动表：秒杀订单的价格只从这张表取，不信前端 */
+    @Mock
+    private com.petmall.mapper.SeckillActivityMapper activityMapper;
 
     @InjectMocks
     private OrderServiceImpl orderService;
 
     @Test
     void createOrder_failsWhenConcurrentOrderDrainsTheStock() {
-        Product product = new Product();
-        product.setId(1L);
-        product.setName("狗粮");
-        product.setPrice(new BigDecimal("100"));
-        product.setStock(5);
-        product.setMerchantId(2L);
+        Product product = product(1L, "狗粮", "100", 5, 2L);
 
         OrderItem item = new OrderItem();
         item.setProductId(1L);
@@ -102,12 +103,7 @@ class OrderServiceImplTest {
 
     @Test
     void createOrder_succeedsWhenStockIsActuallyDeducted() {
-        Product product = new Product();
-        product.setId(1L);
-        product.setName("狗粮");
-        product.setPrice(new BigDecimal("100"));
-        product.setStock(5);
-        product.setMerchantId(2L);
+        Product product = product(1L, "狗粮", "100", 5, 2L);
 
         OrderItem item = new OrderItem();
         item.setProductId(1L);
@@ -122,6 +118,79 @@ class OrderServiceImplTest {
 
         Order created = orderService.createOrder(order);
         assertEquals(new BigDecimal("100"), created.getTotalAmount());
+    }
+
+    @Test
+    void createOrder_rejectsNegativeQuantityWhichWouldRefillStock() {
+        // 负数数量会让小计变负、updateStock(-(-5)) 反而加库存 = 凭空造货并且倒贴钱
+        OrderItem item = new OrderItem();
+        item.setProductId(1L);
+        item.setQuantity(-5);
+        Order order = new Order();
+        order.setUserId(12L);
+        order.setOrderItems(Collections.singletonList(item));
+
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> orderService.createOrder(order));
+        assertEquals("购买数量必须大于 0", ex.getMessage());
+        verify(productMapper, never()).updateStock(anyLong(), anyInt());
+    }
+
+    @Test
+    void createOrder_ignoresClientOverridePrice() {
+        // 前端传 overridePrice=0.01 不能生效，价格只能来自商品/活动表
+        Product product = product(1L, "狗粮", "100", 5, 2L);
+        OrderItem item = new OrderItem();
+        item.setProductId(1L);
+        item.setQuantity(1);
+        item.setOverridePrice(new BigDecimal("0.01"));
+        Order order = new Order();
+        order.setUserId(12L);
+        order.setOrderItems(Collections.singletonList(item));
+        when(productMapper.selectById(1L)).thenReturn(product);
+        when(productMapper.updateStock(anyLong(), anyInt())).thenReturn(1);
+
+        Order created = orderService.createOrder(order);
+        assertEquals(new BigDecimal("100"), created.getTotalAmount());
+    }
+
+    @Test
+    void createOrder_rejectsMixingTwoMerchantsInOneOrder() {
+        // 混单时 merchant_id 只记第一家，另一家永远看不到订单
+        Product a = product(1L, "狗粮A", "100", 5, 2L);
+        Product b = product(2L, "猫粮B", "50", 5, 3L);
+        OrderItem i1 = new OrderItem();
+        i1.setProductId(1L);
+        i1.setQuantity(1);
+        OrderItem i2 = new OrderItem();
+        i2.setProductId(2L);
+        i2.setQuantity(1);
+        Order order = new Order();
+        order.setUserId(12L);
+        order.setOrderItems(Arrays.asList(i1, i2));
+        when(productMapper.selectById(1L)).thenReturn(a);
+        when(productMapper.selectById(2L)).thenReturn(b);
+
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> orderService.createOrder(order));
+        assertTrue(ex.getMessage().contains("同一商家"));
+    }
+
+    @Test
+    void cancelOrder_onlyCancelsUnpaid() {
+        // 已付款订单不允许"取消"（取消不退钱），必须走退款
+        when(orderMapper.cancelIfUnpaid(9L)).thenReturn(0);
+        assertFalse(orderService.cancelOrder(9L));
+        verify(orderItemMapper, never()).selectByOrderId(anyLong());
+    }
+
+    private Product product(Long id, String name, String price, int stock, Long merchantId) {
+        Product p = new Product();
+        p.setId(id);
+        p.setName(name);
+        p.setPrice(new BigDecimal(price));
+        p.setStock(stock);
+        p.setMerchantId(merchantId);
+        p.setStatus(1);   // 上架
+        return p;
     }
 
     @Test
@@ -162,12 +231,13 @@ class OrderServiceImplTest {
         when(orderMapper.selectById(7L)).thenReturn(order);
         when(userMapper.selectById(12L)).thenReturn(user);
         when(couponService.applyCoupon(any(), any(), any())).thenReturn(new BigDecimal("100"));
+        when(userMapper.deductBalance(eq(12L), any())).thenReturn(1);
         // 超时任务已把它改成 4（已取消）→ 条件更新命中 0 行，必须抛异常回滚余额与券
         when(orderMapper.payIfUnpaid(anyLong(), any(Date.class))).thenReturn(0);
 
         assertThrows(RuntimeException.class, () -> orderService.payOrder(7L, 4, "123456", null));
-        // 扣掉的钱会被事务回滚，这里只验证确实进入了扣款分支
-        verify(userMapper).updateBalance(anyLong(), any());
+        // 扣掉的钱会被事务回滚，这里只验证确实走了条件扣款（防并发超扣）
+        verify(userMapper).deductBalance(eq(12L), any());
     }
 
     @Test
@@ -237,6 +307,7 @@ class OrderServiceImplTest {
         when(paymentMapper.selectByOrderId(9L)).thenReturn(pending);
         when(userMapper.selectById(12L)).thenReturn(user);
         when(couponService.applyCoupon(any(), any(), any())).thenReturn(new BigDecimal("100"));
+        when(userMapper.deductBalance(eq(12L), any())).thenReturn(1);
         when(orderMapper.payIfUnpaid(anyLong(), any(Date.class))).thenReturn(1);
 
         assertTrue(orderService.payOrder(9L, 4, "123456", null));

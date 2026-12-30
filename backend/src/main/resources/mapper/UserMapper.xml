@@ -86,6 +86,12 @@
         UPDATE user SET balance = IFNULL(balance, 0) + #{amount} WHERE id = #{id}
     </update>
 
+    <!-- 条件扣款：WHERE 里带余额判断，扣不够就一行都不改，杜绝并发扣成负数 -->
+    <update id="deductBalance">
+        UPDATE user SET balance = IFNULL(balance, 0) - #{amount}
+        WHERE id = #{id} AND IFNULL(balance, 0) &gt;= #{amount}
+    </update>
+
     <update id="updatePassword">
         UPDATE user SET password = #{password} WHERE id = #{id}
     </update>

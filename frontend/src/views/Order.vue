@@ -21,6 +21,9 @@
               <el-input v-model="orderForm.receiverPhone" placeholder="请输入联系电话"></el-input>
             </el-form-item>
             <el-form-item label="商品信息">
+              <!-- 一个订单只能属于一个商家：混着结算的话另一家商家永远看不到这笔单 -->
+              <el-alert v-if="multiMerchant" type="warning" :closable="false" show-icon style="margin-bottom: 8px;"
+                title="购物车里有多个商家的商品，请分开下单（一个订单只能购买同一商家的商品）"></el-alert>
               <el-table :data="orderItems" style="width: 100%">
                 <el-table-column label="商品" prop="productName"></el-table-column>
                 <el-table-column label="单价" prop="price">
@@ -78,6 +81,7 @@ export default {
         receiverPhone: ''
       },
       orderItems: [],
+      multiMerchant: false,   // 购物车里是否混了多个商家（混单后端会拒绝）
       addressList: [],
       selectedAddressId: null,
       paymentMethod: 4,
@@ -151,7 +155,10 @@ export default {
         try {
           const res = await api.get('/cart/list')
           if (res.code === 200) {
-            this.orderItems = res.data.map(item => ({
+            const list = res.data || []
+            // 同一订单只能属于一个商家，混了就先提示用户分开下单
+            this.multiMerchant = new Set(list.map(i => i.merchantId)).size > 1
+            this.orderItems = list.map(item => ({
               productId: item.productId,
               productName: item.productName,
               productImage: item.productImage,
@@ -165,6 +172,10 @@ export default {
       }
     },
     async submitOrder() {
+      if (this.multiMerchant) {
+        this.$message.warning('购物车里有多个商家的商品，请分开下单')
+        return
+      }
       if (!this.orderForm.address || !this.orderForm.receiverName || !this.orderForm.receiverPhone) {
         this.$message.warning('请填写完整的收货信息')
         return
