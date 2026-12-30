@@ -45,7 +45,8 @@ $services = @(
     @{ Name = '后端 API'; Port = 8080 },
     @{ Name = 'AI 导购';  Port = 8082 },
     @{ Name = '商城前端'; Port = 8081 },
-    @{ Name = '后台管理'; Port = 8083 }
+    @{ Name = '后台管理'; Port = 8083 },
+    @{ Name = '商家中心'; Port = 8084 }
 )
 
 foreach ($s in $services) {

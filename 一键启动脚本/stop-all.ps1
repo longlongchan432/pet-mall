@@ -8,7 +8,7 @@
 
   说明：
     · 按端口找进程并连子进程一起杀（npm.cmd → node、mvn → java 都能带走）
-    · 只认 8080/8081/8082/8083 这四个端口，不会误杀别的程序
+    · 只认 8080/8081/8082/8083/8084 这几个端口，不会误杀别的程序
 #>
 [CmdletBinding()]
 param(
@@ -40,6 +40,7 @@ Write-Host ''
 $services = @(
     @{ Name = '商城前端'; Port = 8081; Key = 'web' },
     @{ Name = '后台管理'; Port = 8083; Key = 'admin' },
+    @{ Name = '商家中心'; Port = 8084; Key = 'merchant' },
     @{ Name = '后端 API'; Port = 8080; Key = 'backend' },
     @{ Name = 'AI 导购'; Port = 8082; Key = 'ai' }
 )

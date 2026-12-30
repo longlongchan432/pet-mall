@@ -4,6 +4,7 @@ import store from '../store'
 
 Vue.use(VueRouter)
 
+// 后台管理：只保留 role=2 的管理员页面；商家功能已拆到独立的 merchant 工程（:8084）
 const routes = [
   {
     path: '/login',
@@ -22,90 +23,49 @@ const routes = [
         component: () => import('../views/Dashboard.vue')
       },
       {
-        path: 'admin/recharge-audit', // 新增充值审核路由
-        name: 'AdminRechargeAudit',
-        component: () => import('../views/admin/RechargeAudit.vue'),
-        meta: { role: [2] } // 仅管理员可访问
-      },
-      {
-        path: 'admin/review-audit',
-        name: 'AdminReviewAudit',
-        component: () => import('../views/admin/AdminReviewAudit.vue'),
-        meta: { role: [2] } // 仅管理员可访问
-      },
-      {
-        path: 'admin/ai-usage',
-        name: 'AdminAiUsage',
-        component: () => import('../views/admin/AiUsage.vue'),
-        meta: { role: [2] }
-      },
-      {
-        path: 'admin/seckill-ops',
-        name: 'AdminSeckillOps',
-        component: () => import('../views/admin/SeckillOps.vue'),
-        meta: { role: [2] }
-      },
-      // 商家路由
-      {
-        path: 'merchant/dashboard',
-        name: 'MerchantDashboard',
-        component: () => import('../views/merchant/MerchantDashboard.vue'),
-        meta: { role: [1] }
-      },
-      {
-        path: 'merchant/products',
-        name: 'MerchantProducts',
-        component: () => import('../views/merchant/ProductList.vue'),
-        meta: { role: [1] }
-      },
-      {
-        path: 'merchant/product/add',
-        name: 'MerchantProductAdd',
-        component: () => import('../views/merchant/ProductForm.vue'),
-        meta: { role: [1] }
-      },
-      {
-        path: 'merchant/product/edit/:id',
-        name: 'MerchantProductEdit',
-        component: () => import('../views/merchant/ProductForm.vue'),
-        meta: { role: [1] }
-      },
-      {
-        path: 'merchant/orders',
-        name: 'MerchantOrders',
-        component: () => import('../views/merchant/OrderList.vue'),
-        meta: { role: [1] }
-      },
-      // 管理员路由
-      {
         path: 'admin/users',
         name: 'AdminUsers',
-        component: () => import('../views/admin/UserList.vue'),
-        meta: { role: [2] }
+        component: () => import('../views/admin/UserList.vue')
       },
       {
         path: 'admin/merchants',
         name: 'AdminMerchants',
-        component: () => import('../views/admin/MerchantList.vue'),
-        meta: { role: [2] }
+        component: () => import('../views/admin/MerchantList.vue')
       },
       {
         path: 'admin/products',
         name: 'AdminProducts',
-        component: () => import('../views/admin/ProductList.vue'),
-        meta: { role: [2] }
+        component: () => import('../views/admin/ProductList.vue')
       },
       {
         path: 'admin/orders',
         name: 'AdminOrders',
-        component: () => import('../views/admin/OrderList.vue'),
-        meta: { role: [2] }
+        component: () => import('../views/admin/OrderList.vue')
       },
       {
         path: 'admin/categories',
         name: 'AdminCategories',
-        component: () => import('../views/admin/CategoryList.vue'),
-        meta: { role: [2] }
+        component: () => import('../views/admin/CategoryList.vue')
+      },
+      {
+        path: 'admin/recharge-audit',
+        name: 'AdminRechargeAudit',
+        component: () => import('../views/admin/RechargeAudit.vue')
+      },
+      {
+        path: 'admin/review-audit',
+        name: 'AdminReviewAudit',
+        component: () => import('../views/admin/AdminReviewAudit.vue')
+      },
+      {
+        path: 'admin/ai-usage',
+        name: 'AdminAiUsage',
+        component: () => import('../views/admin/AiUsage.vue')
+      },
+      {
+        path: 'admin/seckill-ops',
+        name: 'AdminSeckillOps',
+        component: () => import('../views/admin/SeckillOps.vue')
       }
     ]
   }
@@ -118,28 +78,21 @@ const router = new VueRouter({
 })
 
 router.beforeEach((to, from, next) => {
-  if (to.matched.some(record => record.meta && record.meta.requiresAuth)) {
-    if (!store.state.user.token) {
-      next({ name: 'Login' })
-    } else {
-      const userRole = store.state.user.info?.role
-      // 查找有role限制的路由记录
-      const roleRecord = to.matched.find(record => record.meta && record.meta.role)
-      if (roleRecord && roleRecord.meta.role) {
-        const allowedRoles = roleRecord.meta.role
-        if (Array.isArray(allowedRoles) && userRole !== null && userRole !== undefined) {
-          if (!allowedRoles.includes(userRole)) {
-            next({ name: 'Dashboard' })
-            return
-          }
-        }
-      }
-      next()
-    }
-  } else {
+  if (!to.matched.some(record => record.meta && record.meta.requiresAuth)) {
     next()
+    return
   }
+  if (!store.state.user.token) {
+    next({ name: 'Login' })
+    return
+  }
+  // 后台端只对 role=2 开放，商家请走 merchant 独立端
+  if (store.state.user.info?.role !== 2) {
+    store.dispatch('logout')
+    next({ name: 'Login' })
+    return
+  }
+  next()
 })
 
 export default router
-

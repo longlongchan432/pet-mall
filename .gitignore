@@ -11,6 +11,7 @@ petmall/upload/
 node_modules/
 backend/target/
 admin/dist/
+merchant/dist/
 frontend/dist/
 backend/src/main/resources/storage/
 .idea/

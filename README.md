@@ -1,43 +1,47 @@
 # 宠旅驿站 - 宠物用品电商系统
 
-一个集「用户商城 + 商家管理 + AI 导购（含 RAG）+ 秒杀」于一体的宠物用品电商平台。本地开发是前后端分离四服务；**部署形态是 Ubuntu 虚拟机上的七个 Docker 容器**（四端 + MySQL + Redis + Milvus），一键启动。另外依赖两台机器上的 **RocketMQ 2 主 2 从集群**（独立 compose，不在本项目 compose 内），用于「商品/评价变更 → AI 知识库增量索引」。
+一个集「用户商城 + 商家中心 + AI 导购（含 RAG）+ 秒杀」于一体的宠物用品电商平台。本地开发是前后端分离五服务；**部署形态是 Ubuntu 虚拟机上的八个 Docker 容器**（五端 + MySQL + Redis + Milvus），一键启动。另外依赖两台机器上的 **RocketMQ 2 主 2 从集群**（独立 compose，不在本项目 compose 内），用于「商品/评价变更 → AI 知识库增量索引」。
 
 ## 架构总览
 
 ```
                         浏览器（用户）
                               │
-                ┌─────────────┴─────────────┐
-                │  192.168.100.129           │
-                │  ┌────────┐ ┌────────┐    │
-                │  │商城:8081│ │后台:8083│    │
-                │  │nginx   │ │nginx   │    │
-                │  └───┬────┘ └───┬────┘    │
-                │      │ /api /ai │          │
-                │  ┌───▼────┐ ┌───▼────┐    │
-                │  │后端:8080│ │AI:8082 │    │
-                │  │Spring  │ │FastAPI │    │
-                │  └───┬────┘ └──┬──┬──┘    │
-                │      │         │  │        │
-                │  ┌───▼────┐ ┌──▼─┐ │      │
-                │  │MySQL 8 │ │Redis│ │      │
-                │  │数据卷  │ │7 AOF│ │      │
-                │  └────────┘ └────┘ │      │
-                │                    ┌▼──────┐│
-                │                    │Milvus ││  ← RAG 向量库
-                │                    │19530  ││    (standalone)
-                │                    └───────┘│
-                └───────────────────────────┘
+                ┌─────────────┴───────────────────┐
+                │  192.168.100.129                 │
+                │ ┌────────┐┌────────┐┌────────┐  │
+                │ │商城:8081││商家:8084││后台:8083│  │
+                │ │nginx   ││nginx   ││nginx   │  │
+                │ └───┬────┘└───┬────┘└───┬────┘  │
+                │     │ /api /ai│ /api    │ /api   │
+                │ ┌───▼────┐  │  ┌──────▼──┐  │
+                │ │后端:8080│◄─┴──┤AI:8082  │  │
+                │ │Spring  │     │FastAPI  │  │
+                │ └───┬────┘     └──┬───┬──┘  │
+                │     │             │   │       │
+                │ ┌───▼────┐  ┌────▼─┐ │       │
+                │ │MySQL 8 │  │Redis │ │       │
+                │ │数据卷  │  │7 AOF │ │       │
+                │ └────────┘  └──────┘ │       │
+                │                      ┌▼──────┐│
+                │                      │Milvus ││  ← RAG 向量库
+                │                      │19530  ││    (standalone)
+                │                      └───────┘│
+                └─────────────────────────────────┘
                          │         │
                   阿里云 OSS     cpolar（systemd，开机自启）
                   （全部图片）    └→ 公网回调 → 支付宝沙箱
 ```
 
+> 商家中心（:8084）与后台管理（:8083）是**两个独立前端工程**：前者只放行 `role=1` 商家，
+> 后者只放行 `role=2` 管理员，登录页与路由守卫互相拒绝，管理员菜单里不再出现商家功能。
+
 | 容器 | 技术栈 | 端口 | 说明 |
 |------|--------|------|------|
 | `petmall-backend` | Spring Boot 2.7.18 / JRE8 | 8080 | RESTful 业务接口，context-path `/api`；镜像里是**本地打好的 jar** |
 | `petmall-web` | Vue2 构建产物 + nginx | 8081 | 商城端；转发 `/api`、`/ai`（图片全部走 OSS 完整 URL） |
-| `petmall-admin` | Vue2 构建产物 + nginx | 8083 | 后台端；转发 `/api`、`/ai`（管理员 AI 用量页） |
+| `petmall-merchant` | Vue2 构建产物 + nginx | 8084 | 商家中心（只放行 `role=1`：看板 / 商品 / 订单）；转发 `/api` |
+| `petmall-admin` | Vue2 构建产物 + nginx | 8083 | 后台管理（只放行 `role=2`：用户/商家/商品/订单/分类/审核/秒杀）；转发 `/api`、`/ai`（管理员 AI 用量页） |
 | `petmall-ai` | FastAPI + DeepSeek V4.1 Flash | 8082 | Function Calling + RAG 语义检索 + 视觉理解（bge-m3 embedding）；Redis 对话限流与用量统计；暴露内部接口 `POST /api/rag/index`（单商品增量索引，token 鉴权） |
 | `petmall-mysql` | MySQL 8 | 不发布 | 数据卷持久化，共享 `pet_mall` 库 |
 | `petmall-redis` | Redis 7（AOF，256MB） | 不发布 | AI 记忆/限流/用量 + 秒杀预扣/队列 + 登录安全 + 评价审核；key 前缀 `petmall:ai:*` / `petmall:seckill:*` / `petmall:auth:*` / `petmall:review:*` 四类隔离 |
@@ -55,7 +59,7 @@
 
 | 功能 | 说明 |
 |------|------|
-| 用户认证 | 注册 / 登录 / JWT Token；手机号验证码登录（未注册自动注册，Log 降级）；**商家端也支持手机号验证码登录/注册**——一个手机号一个账号 role 固定，商家注册用独立 `merchant-register` 验证码场景防跨角色提权 |
+| 用户认证 | 注册 / 登录 / JWT Token；手机号验证码登录（未注册自动注册，Log 降级）；**商家中心（:8084）也支持手机号验证码登录/注册**——一个手机号一个账号 role 固定，商家注册用独立 `merchant-register` 验证码场景防跨角色提权 |
 | 商品浏览 | 首页轮播（秒杀商品置顶）、分类筛选、商品详情、搜索 |
 | 秒杀抢购 | 商品页秒杀卡片：Redis 预扣 → 异步落库 → 轮询结果；支持秒杀价、限量、倒计时、一人一单 |
 | 购物车 | 添加商品、修改数量、删除、清空 |
@@ -65,14 +69,15 @@
 | 宠物档案 | 设置宠物名字/类型/品种/年龄/体重，AI 导购据此个性化推荐；同品种多只靠名字区分 |
 | 评价系统 | 对已完成订单进行评价，自动审核（正常直接发布、违规拒绝、可疑转人工） |
 
-### 商家端（后台管理）
+### 商家端（商家中心 :8084）
 
 | 功能 | 说明 |
 |------|------|
+| 数据看板 | 累计销售额 / 订单数 / 在售商品，近 7 天销售趋势与热销 TOP10（ECharts） |
 | 商品管理 | 商品列表、新增、编辑、上下架 |
 | 订单管理 | 查看订单、发货操作 |
 
-### 管理员端（后台管理）
+### 管理员端（后台管理 :8083）
 
 | 功能 | 说明 |
 |------|------|
@@ -131,11 +136,11 @@ mysql -u root -p < sql/pet_mall.sql
 
 ### 方式 A：虚拟机容器（推荐，生产形态）
 
-七个服务（四端 + MySQL + Redis + Milvus）都由 compose 管理，开虚拟机后一条命令拉起：
+八个服务（五端 + MySQL + Redis + Milvus）都由 compose 管理，开虚拟机后一条命令拉起：
 
 ```bash
 cd /opt/pet-mall && docker compose start
-docker compose ps    # 七行全 Up 即成功（含 milvus-standalone）
+docker compose ps    # 八行全 Up 即成功（含 milvus-standalone）
 ```
 
 - 启动后 AI 服务会自动重建 RAG 知识库（后台线程，约 21 秒，零空窗切换）；
@@ -149,7 +154,7 @@ docker compose ps    # 七行全 Up 即成功（含 milvus-standalone）
 - 停止用 `docker compose stop`（**别用 `down`**，那个会删容器）。
 - 详细命令与宿主机依赖见 `一键启动脚本/启动六个petmall前缀的容器.txt`。
 
-访问：商城 http://192.168.100.129:8081 ｜ 后台 http://192.168.100.129:8083
+访问：商城 http://192.168.100.129:8081 ｜ 商家中心 http://192.168.100.129:8084 ｜ 后台管理 http://192.168.100.129:8083
 
 ### 方式 B：本机开发（不跑容器）
 
@@ -244,7 +249,7 @@ npm run dev
 # http://localhost:8081
 ```
 
-### 4. 后台管理
+### 4. 后台管理（管理员）
 
 ```bash
 cd admin
@@ -253,7 +258,16 @@ npm run dev
 # http://localhost:8083
 ```
 
-### 5. AI 导购服务
+### 5. 商家中心（商家）
+
+```bash
+cd merchant
+npm install
+npm run dev
+# http://localhost:8084
+```
+
+### 6. AI 导购服务
 
 ```bash
 cd ai-service
@@ -278,11 +292,12 @@ uvicorn main:app --host 127.0.0.1 --port 8082 --reload   # 本地开发仅监听
 | 后端 API | 8080 | http://localhost:8080/api |
 | 前端商城 | 8081 | http://localhost:8081 |
 | AI 服务 | 8082 | http://localhost:8082 |
-| 管理后台 | 8083 | http://localhost:8083 |
+| 后台管理（管理员） | 8083 | http://localhost:8083 |
+| 商家中心（商家） | 8084 | http://localhost:8084 |
 
 ## 容器化部署（Ubuntu 虚拟机）
 
-**当前状态：已上线**。compose 管理七个容器（四端 + MySQL + Redis + Milvus）跑在 `192.168.100.129`；数据走路线 B（从 Windows MySQL dump 迁入，167 商品 / 122 评价 / 55 订单）。
+**当前状态：已上线**。compose 管理八个容器（五端 + MySQL + Redis + Milvus）跑在 `192.168.100.129`；数据走路线 B（从 Windows MySQL dump 迁入，167 商品 / 122 评价 / 55 订单）。
 
 架构原则：**构建在本机做，容器只运行**——后端 jar 由 `mvn package` 打出、前端 dist 由 `npm run build` 打出，COPY 进只含 JRE/nginx 的镜像；不在容器里跑 Maven/npm（4G 内存扛不住，构建从十几分钟缩到秒级）。只有 AI 容器还在容器里 `pip install`（有清华源，约 30 秒）。
 
@@ -291,6 +306,7 @@ uvicorn main:app --host 127.0.0.1 --port 8082 --reload   # 本地开发仅监听
 (cd backend && mvn -q package -DskipTests)
 (cd frontend && npm run build)
 (cd admin && npm run build)
+(cd merchant && npm run build)
 
 # 传到虚拟机 /opt/pet-mall/ 对应目录后：
 cd /opt/pet-mall && docker compose up -d --build
@@ -308,8 +324,8 @@ AK/SK 从宿主机 `.env` 注入，不入库。cpolar 已开机自启，`CpolarN
 
 | 用户名 | 密码 | 角色 | 用途 |
 |--------|------|------|------|
-| admin | admin123 | 管理员（2） | 后台管理 / 审核 |
-| merchant1 | 123456 | 商家（1） | 商家管理 / 发布商品 |
+| admin | admin123 | 管理员（2） | 后台管理 :8083 / 审核 |
+| merchant1 | 123456 | 商家（1） | 商家中心 :8084 / 发布商品 |
 | 123456 / 111111 / 121212 / 赵四 | 123456 | 普通用户（0） | C 端购物测试 |
 | 豆豆妈 | petmallDemo2026 | 普通用户（0） | C 端购物测试（历史账号，密码未改） |
 
@@ -530,22 +546,28 @@ AI 服务采用三重防编造机制：
 │       ├── router/       # 路由
 │       ├── store/        # Vuex 状态
 │       └── views/        # 页面组件
-├── admin/                # Vue 2 后台管理
+├── admin/                # Vue 2 后台管理（仅管理员，:8083）
 │   └── src/
 │       ├── api/
 │       ├── router/
 │       ├── store/
 │       └── views/
+├── merchant/             # Vue 2 商家中心（仅商家，:8084）
+│   └── src/
+│       ├── api/
+│       ├── router/
+│       ├── store/
+│       └── views/        # 数据看板 / 商品列表 / 商品表单 / 订单
 ├── ai-service/           # Python AI 导购
 │   ├── agent.py          # Function Calling 推理引擎
 │   ├── main.py           # FastAPI 入口 + SSE 流式
 │   ├── mall_tools.py     # 商城工具定义 + Schema
 │   ├── ratelimit.py      # Redis 对话限流与用量统计
 │   └── config.py         # 环境变量
-├── docker-compose.yml    # 七容器编排（四端 + MySQL + Redis + Milvus）
+├── docker-compose.yml    # 八容器编排（五端 + MySQL + Redis + Milvus）
 ├── docker/redis/         # Redis 独立部署配置（历史参考）
 ├── jmx/                  # 秒杀压测脚本与三轮结果数据
-├── 一键启动脚本/         # Windows 本机开发四端 + 虚拟机容器启动说明
+├── 一键启动脚本/         # Windows 本机开发五端 + 虚拟机容器启动说明
 │   └── 启动六个petmall前缀的容器.txt
 ├── sql/
 │   └── pet_mall.sql      # 建表 + 种子数据（含秒杀与支付异常表）

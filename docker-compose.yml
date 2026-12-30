@@ -171,6 +171,17 @@ services:
     ports:
       - "8083:80"
 
+  # ── 商家中心（Vue2 构建 → nginx 托管，自带 /api）────────────────────────
+  # 从后台端拆出来：只承载 role=1 的商家功能（商品、订单、看板），管理员功能仍在 8083
+  petmall-merchant:
+    build: ./merchant
+    container_name: petmall-merchant
+    restart: unless-stopped
+    depends_on:
+      - petmall-backend
+    ports:
+      - "8084:80"
+
   # ── Milvus 向量库（RAG 语义检索，standalone 内置 etcd）────────────────
   # 复用虚拟机上已有的容器（镜像/数据目录/配置都是原来的），compose 接管后
   # 一条 `docker compose start` 即可和其余六个一起启动，不必单独 docker start。

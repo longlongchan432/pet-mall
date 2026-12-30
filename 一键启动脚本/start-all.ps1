@@ -108,8 +108,8 @@ Write-Host '  ==================================================' -ForegroundCol
 Write-Host ("  项目目录：{0}" -f $Root) -ForegroundColor DarkGray
 Write-Host ''
 
-# ── 1/5 MySQL ────────────────────────────────────────────────────────
-Write-Host '[1/5] MySQL' -ForegroundColor White
+# ── 1/6 MySQL ────────────────────────────────────────────────────────
+Write-Host '[1/6] MySQL' -ForegroundColor White
 if (Test-Port 3306) {
     Write-Host '      MySQL 已在运行 :3306' -ForegroundColor Green
 } else {
@@ -127,8 +127,8 @@ if (Test-Port 3306) {
     }
 }
 
-# ── 2/5 后端 API ─────────────────────────────────────────────────────
-Write-Host '[2/5] 后端 API :8080' -ForegroundColor White
+# ── 2/6 后端 API ─────────────────────────────────────────────────────
+Write-Host '[2/6] 后端 API :8080' -ForegroundColor White
 if (Test-Port 8080) {
     Show-Skip '后端' 8080
 } else {
@@ -139,8 +139,8 @@ if (Test-Port 8080) {
     Wait-Port 'backend' 8080 180 | Out-Null
 }
 
-# ── 3/5 AI 导购 ──────────────────────────────────────────────────────
-Write-Host '[3/5] AI 导购 :8082' -ForegroundColor White
+# ── 3/6 AI 导购 ──────────────────────────────────────────────────────
+Write-Host '[3/6] AI 导购 :8082' -ForegroundColor White
 if (Test-Port 8082) {
     Show-Skip 'AI' 8082
 } else {
@@ -150,25 +150,34 @@ if (Test-Port 8082) {
     Wait-Port 'ai' 8082 60 | Out-Null
 }
 
-# ── 4/5 商城前端 ─────────────────────────────────────────────────────
-Write-Host '[4/5] 商城前端 :8081' -ForegroundColor White
+# ── 4/6 商城前端 ─────────────────────────────────────────────────────
+Write-Host '[4/6] 商城前端 :8081' -ForegroundColor White
 if (Test-Port 8081) {
     Show-Skip '商城' 8081
 } else {
     Start-App 'web' $Npm @('run', 'serve') (Join-Path $Root 'frontend')
 }
 
-# ── 5/5 后台管理 ─────────────────────────────────────────────────────
-Write-Host '[5/5] 后台管理 :8083' -ForegroundColor White
+# ── 5/6 后台管理（仅管理员）───────────────────────────────────────────
+Write-Host '[5/6] 后台管理 :8083' -ForegroundColor White
 if (Test-Port 8083) {
     Show-Skip '后台' 8083
 } else {
     Start-App 'admin' $Npm @('run', 'serve') (Join-Path $Root 'admin')
 }
 
-# 两个前端等最后一起等（vue-cli 首次编译要几十秒）
+# ── 6/6 商家中心（仅商家）───────────────────────────────────────────
+Write-Host '[6/6] 商家中心 :8084' -ForegroundColor White
+if (Test-Port 8084) {
+    Show-Skip '商家' 8084
+} else {
+    Start-App 'merchant' $Npm @('run', 'serve') (Join-Path $Root 'merchant')
+}
+
+# 三个前端等最后一起等（vue-cli 首次编译要几十秒）
 if (-not (Test-Port 8081)) { Wait-Port 'web' 8081 240 | Out-Null }
 if (-not (Test-Port 8083)) { Wait-Port 'admin' 8083 240 | Out-Null }
+if (-not (Test-Port 8084)) { Wait-Port 'merchant' 8084 240 | Out-Null }
 
 Write-Host ''
 Write-Host '  ==================================================' -ForegroundColor DarkGray
@@ -176,6 +185,7 @@ Write-Host '  启动结果' -ForegroundColor Cyan
 $rows = @(
     @{ Name = '商城前端'; Port = 8081; Url = 'http://localhost:8081' },
     @{ Name = '后台管理'; Port = 8083; Url = 'http://localhost:8083' },
+    @{ Name = '商家中心'; Port = 8084; Url = 'http://localhost:8084' },
     @{ Name = '后端 API'; Port = 8080; Url = 'http://localhost:8080/api' },
     @{ Name = 'AI 导购'; Port = 8082; Url = 'http://localhost:8082/health' },
     @{ Name = 'MySQL';    Port = 3306; Url = 'localhost:3306' }

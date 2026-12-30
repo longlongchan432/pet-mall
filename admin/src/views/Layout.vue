@@ -13,65 +13,43 @@
           <i class="el-icon-s-home"></i>
           <span>首页</span>
         </el-menu-item>
-        <!-- 商家菜单 -->
-        <template v-if="userRole === 1">
-          <el-menu-item index="/merchant/dashboard">
-            <i class="el-icon-data-line"></i>
-            <span>数据看板</span>
-          </el-menu-item>
-          <el-submenu index="product">
-            <template slot="title">
-              <i class="el-icon-goods"></i>
-              <span>商品管理</span>
-            </template>
-            <el-menu-item index="/merchant/products">商品列表</el-menu-item>
-            <el-menu-item index="/merchant/product/add">添加商品</el-menu-item>
-          </el-submenu>
-          <el-menu-item index="/merchant/orders">
-            <i class="el-icon-s-order"></i>
-            <span>订单管理</span>
-          </el-menu-item>
-        </template>
-        <!-- 管理员菜单 -->
-        <template v-if="userRole === 2">
-          <el-menu-item index="/admin/users">
-            <i class="el-icon-user"></i>
-            <span>用户管理</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/merchants">
-            <i class="el-icon-s-shop"></i>
-            <span>商家管理</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/products">
-            <i class="el-icon-goods"></i>
-            <span>商品管理</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/orders">
-            <i class="el-icon-s-order"></i>
-            <span>订单管理</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/categories">
-            <i class="el-icon-menu"></i>
-            <span>分类管理</span>
-          </el-menu-item>
-          <!-- 新增：充值审核菜单（关键！） -->
-          <el-menu-item index="/admin/recharge-audit" v-if="userRole === 2">
-            <i class="el-icon-money"></i> <!-- 金额图标，适配风格 -->
-            <span slot="title">充值记录</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/review-audit" v-if="userRole === 2">
-            <i class="el-icon-chat-dot-round"></i>
-            <span slot="title">评价审核</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/ai-usage" v-if="userRole === 2">
-            <i class="el-icon-data-analysis"></i>
-            <span slot="title">AI 用量</span>
-          </el-menu-item>
-          <el-menu-item index="/admin/seckill-ops" v-if="userRole === 2">
-            <i class="el-icon-timer"></i>
-            <span slot="title">秒杀运营</span>
-          </el-menu-item>
-        </template>
+        <!-- 管理员菜单（商家功能已拆到独立的商家中心） -->
+        <el-menu-item index="/admin/users">
+          <i class="el-icon-user"></i>
+          <span>用户管理</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/merchants">
+          <i class="el-icon-s-shop"></i>
+          <span>商家管理</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/products">
+          <i class="el-icon-goods"></i>
+          <span>商品管理</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/orders">
+          <i class="el-icon-s-order"></i>
+          <span>订单管理</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/categories">
+          <i class="el-icon-menu"></i>
+          <span>分类管理</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/recharge-audit">
+          <i class="el-icon-money"></i>
+          <span slot="title">充值记录</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/review-audit">
+          <i class="el-icon-chat-dot-round"></i>
+          <span slot="title">评价审核</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/ai-usage">
+          <i class="el-icon-data-analysis"></i>
+          <span slot="title">AI 用量</span>
+        </el-menu-item>
+        <el-menu-item index="/admin/seckill-ops">
+          <i class="el-icon-timer"></i>
+          <span slot="title">秒杀运营</span>
+        </el-menu-item>
       </el-menu>
     </el-aside>
     <el-container>
@@ -174,9 +152,6 @@ export default {
     ...mapState({
       userInfo: state => state.user.info
     }),
-    userRole() {
-      return this.userInfo?.role || null
-    },
     activeMenu() {
       return this.$route.path
     }
