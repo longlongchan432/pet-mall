@@ -44,7 +44,10 @@
                     </el-radio-group>
                   </el-form-item>
                   <el-form-item label="其他金额">
-                    <el-input-number v-model="rechargeForm.customAmount" :min="1" :max="10000" placeholder="输入金额"></el-input-number>
+                    <!-- 和上面的档位共用同一个值：选档位这里跟着变，手输金额档位自动取消选中，
+                         不会再出现"选了 500 却按 1 元付款" -->
+                    <el-input-number v-model="rechargeForm.amount" :min="1" :max="10000"
+                                     placeholder="输入金额"></el-input-number>
                     <span class="unit">元</span>
                   </el-form-item>
                   <el-form-item>
@@ -52,6 +55,8 @@
                     <el-button v-if="pendingRechargeNo" @click="queryRechargeResult" style="margin-left:10px">查询充值结果</el-button>
                     <span class="unit" style="margin-left:12px">支付成功后余额自动到账，无需审核</span>
                   </el-form-item>
+                  <!-- 把真正会提交的金额明示出来，避免"选 500 却按 1 元付款"这种误解 -->
+                  <p class="tip">本次充值金额：<b>¥{{ payAmount || 0 }}</b> 元</p>
                 </el-form>
               </div>
             </el-tab-pane>
@@ -229,7 +234,7 @@ export default {
         newPassword: '',
         confirmPassword: ''
       },
-      rechargeForm: { amount: 100, customAmount: null },
+      rechargeForm: { amount: 100 },
       pendingRechargeNo: null,
       myReviews: [],
       // 优惠券
@@ -259,7 +264,11 @@ export default {
   computed: {
     ...mapState({
       userInfo: state => state.user.info
-    })
+    }),
+    // 快捷档位和自定义金额现在是同一个值，提交金额就是它
+    payAmount() {
+      return Number(this.rechargeForm.amount) || 0
+    }
   },
   mounted() {
     this.loadUserInfo()
@@ -400,7 +409,7 @@ export default {
       }
     },
     async doRecharge() {
-      const amount = this.rechargeForm.customAmount > 0 ? this.rechargeForm.customAmount : this.rechargeForm.amount
+      const amount = this.payAmount
       if (!amount || amount < 1) {
         this.$message.warning('请选择或输入充值金额')
         return
