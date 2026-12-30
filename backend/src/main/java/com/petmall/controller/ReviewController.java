@@ -28,6 +28,7 @@ public class ReviewController {
     @Autowired private CacheListHelper cacheListHelper;
     @Autowired private RagEventPublisher ragEventPublisher;
     @Autowired private com.petmall.service.NotifyService notifyService;
+    @Autowired private com.petmall.mapper.ProductMapper productMapper;
     @Autowired
     private ReviewMapper reviewMapper;
     @Autowired
@@ -267,7 +268,20 @@ public class ReviewController {
         // 删除前先记住商品：删完就查不到 productId，索引侧会残留这条评价
         Review target = reviewMapper.selectById(id);
         if (reviewMapper.delete(id) > 0) {
-            if (target != null) ragEventPublisher.publishReview(target.getProductId());
+            if (target != null) {
+                ragEventPublisher.publishReview(target.getProductId());
+                // 评价已经删了，消费端回源会查不到，所以这里直接用删除前的数据写通知
+                String pname = target.getProductName();
+                if (pname == null || pname.isEmpty()) {
+                    // 评价表只存 product_id，商品名得再查一次，否则文案只能写"该商品"
+                    com.petmall.entity.Product p = productMapper.selectById(target.getProductId());
+                    pname = (p != null && p.getName() != null) ? p.getName() : "该商品";
+                }
+                notifyService.create(target.getUserId(),
+                        com.petmall.notify.NotifyType.REVIEW_DELETED, "评价已被删除",
+                        "你在「" + pname + "」的评价因不符合社区规范已被管理员删除。",
+                        "review", id, "REVIEW_DELETED:" + id);
+            }
             return Result.success("评价已删除");
         }
         return Result.error("删除失败，评价不存在");

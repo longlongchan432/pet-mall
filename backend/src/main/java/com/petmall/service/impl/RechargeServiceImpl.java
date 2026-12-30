@@ -184,6 +184,11 @@ public class RechargeServiceImpl implements RechargeService {
             a.setAmount(amount);
             a.setReason(reason);
             anomalyMapper.insert(a);
+            // 钱的问题必须有人盯：通知管理员
+            if (a.getId() != null) {
+                notifyService.publish(com.petmall.notify.NotifyType.PAYMENT_ANOMALY,
+                        "payment_anomaly", a.getId());
+            }
         } catch (Exception e) {
             log.error("充值异常流水落库失败 rechargeNo={}: {}", rechargeNo, e.getMessage());
         }

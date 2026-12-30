@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -71,6 +72,7 @@ class OrderServiceImplTest {
     /** 站内信是旁路：这里给个 mock，验证业务不受影响（发不发通知另有测试） */
     @Mock
     private com.petmall.service.NotifyService notifyService;
+
     /** 列表缓存也是旁路：状态变更后只负责失效，不参与业务结果 */
     @Mock
     private com.petmall.common.CacheListHelper cacheListHelper;
@@ -175,6 +177,30 @@ class OrderServiceImplTest {
 
         RuntimeException ex = assertThrows(RuntimeException.class, () -> orderService.createOrder(order));
         assertTrue(ex.getMessage().contains("同一商家"));
+    }
+
+    @Test
+    void createOrder_alertsMerchantOnlyOncePerHourWhenStockRunsLow() {
+        // 库存降到阈值 → 发一次 STOCK_LOW；同一小时内的第二单被 SETNX 挡住
+        Product product = product(1L, "狗粮", "100", 5, 2L);
+        OrderItem item = new OrderItem();
+        item.setProductId(1L);
+        item.setQuantity(1);
+        Order order = new Order();
+        order.setUserId(12L);
+        order.setOrderItems(Collections.singletonList(item));
+        when(productMapper.selectById(1L)).thenReturn(product);
+        when(productMapper.updateStock(anyLong(), anyInt())).thenReturn(1);
+        org.springframework.test.util.ReflectionTestUtils.setField(orderService, "lowStockThreshold", 5);
+        @SuppressWarnings("unchecked")
+        org.redisson.api.RBucket<String> bucket = mock(org.redisson.api.RBucket.class);
+        // getBucket 的泛型在编译期无法对齐，用 doReturn 绕开
+        org.mockito.Mockito.doReturn(bucket).when(redisson).getBucket(anyString());
+        when(bucket.trySet(anyString(), anyLong(), any())).thenReturn(false);   // 1 小时内已提醒过
+
+        orderService.createOrder(order);
+
+        verify(notifyService, never()).publish(eq(com.petmall.notify.NotifyType.STOCK_LOW), anyString(), anyLong());
     }
 
     @Test

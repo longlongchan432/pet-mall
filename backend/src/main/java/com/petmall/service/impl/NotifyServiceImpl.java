@@ -45,6 +45,13 @@ public class NotifyServiceImpl implements NotifyService {
     @Autowired private OrderMapper orderMapper;
     @Autowired private ReviewMapper reviewMapper;
     @Autowired private RechargeRecordMapper rechargeRecordMapper;
+    @Autowired private com.petmall.mapper.ProductMapper productMapper;
+    @Autowired private com.petmall.mapper.PaymentAnomalyMapper anomalyMapper;
+    @Autowired private com.petmall.mapper.UserMapper userMapper;
+
+    /** 库存低于等于这个值就提醒商家（docs/in-site-notification-v1.md §1.2） */
+    @org.springframework.beans.factory.annotation.Value("${petmall.notify.low-stock-threshold:5}")
+    private int lowStockThreshold;
 
     // ── 发送侧 ─────────────────────────────────────────────────────────
 
@@ -206,8 +213,7 @@ public class NotifyServiceImpl implements NotifyService {
                         "recharge", bizId, event.getEventId());
                 return;
             }
-            case ORDER_REVIEW_INVITE: {
-                // 延时 3 天到点：订单必须仍是已完成，且这一单确实一条评价都没有才提醒
+            case ORDER_REVIEW_INVITE: {                // 延时 3 天到点：订单必须仍是已完成，且这一单确实一条评价都没有才提醒
                 Order o = orderMapper.selectById(bizId);
                 if (o == null || o.getStatus() == null || o.getStatus() != 3 || o.getUserId() == null) {
                     return;
@@ -221,8 +227,39 @@ public class NotifyServiceImpl implements NotifyService {
                         "order", bizId, event.getEventId());
                 return;
             }
+            case STOCK_LOW: {
+                // 回查库存：补货之后到点的告警要丢掉，不能"补完货还催补货"
+                com.petmall.entity.Product p = productMapper.selectById(bizId);
+                if (p == null || p.getMerchantId() == null) {
+                    return;
+                }
+                int stock = p.getStock() == null ? 0 : p.getStock();
+                if (stock > lowStockThreshold) {
+                    return;
+                }
+                create(p.getMerchantId(), type, "商品库存不足",
+                        "「" + nvl(p.getName()) + "」仅剩 " + Math.max(stock, 0) + " 件，建议尽快补货。",
+                        "product", bizId, event.getEventId());
+                return;
+            }
+            case PAYMENT_ANOMALY: {
+                // 钱的问题必须有人盯：通知所有管理员（不是某个业务用户）
+                com.petmall.entity.PaymentAnomaly a = anomalyMapper.selectById(bizId);
+                if (a == null) {
+                    return;
+                }
+                String tail = (a.getHandled() != null && a.getHandled() == 1)
+                        ? "，已自动原路退回" : "，需人工核对";
+                for (com.petmall.entity.User admin : userMapper.selectAll(2, 1)) {
+                    create(admin.getId(), type, "支付异常待处理",
+                            "单号 " + nvl(a.getOrderNo()) + " 收到 ¥" + money(a.getAmount())
+                                    + "，原因：" + nvl(a.getReason()) + tail + "。",
+                            "payment_anomaly", bizId, event.getEventId());
+                }
+                return;
+            }
             default:
-                log.debug("站内信事件无需消费端处理 type={}（AI 额度/券过期走直写）", event.getType());
+                log.debug("站内信事件无需消费端处理 type={}（AI 额度/券过期/评价删除走直写）", event.getType());
         }
     }
 

@@ -147,5 +147,10 @@ public class UnionpayServiceImpl implements UnionpayService {
         a.setHandled(0);
         a.setCreateTime(new Date());
         anomalyMapper.insert(a);
+        // 钱的问题必须有人盯：通知管理员
+        if (a.getId() != null) {
+            notifyService.publish(com.petmall.notify.NotifyType.PAYMENT_ANOMALY,
+                    "payment_anomaly", a.getId());
+        }
     }
 }

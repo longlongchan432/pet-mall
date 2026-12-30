@@ -26,6 +26,10 @@
         SELECT * FROM payment_anomaly WHERE handled = 0 ORDER BY create_time DESC LIMIT 100
     </select>
 
+    <select id="selectById" resultMap="BaseResultMap">
+        SELECT * FROM payment_anomaly WHERE id = #{id}
+    </select>
+
     <update id="markHandled">
         UPDATE payment_anomaly
         SET handled = 1,

@@ -33,7 +33,13 @@ public enum NotifyType {
     /** 收货后邀评（延时 3 天，到点回查是否已评价） */
     ORDER_REVIEW_INVITE,
     /** 优惠券 24 小时内过期（定时任务扫，不走 MQ） */
-    COUPON_EXPIRING;
+    COUPON_EXPIRING,
+    /** 商品库存不足（商家侧，按商品合并，1 小时最多 1 条） */
+    STOCK_LOW,
+    /** 评价被管理员删除（买家侧；数据已删，由删除接口直接写，不走 MQ 回源） */
+    REVIEW_DELETED,
+    /** 支付异常待处理（管理员侧：钱的问题必须有人盯） */
+    PAYMENT_ANOMALY;
 
     public boolean isAiQuota() {
         return this == AI_QUOTA_WARNING || this == AI_QUOTA_EXHAUSTED;

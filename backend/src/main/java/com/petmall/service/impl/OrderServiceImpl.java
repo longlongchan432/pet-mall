@@ -74,6 +74,11 @@ public class OrderServiceImpl implements OrderService {
     @Value("${order.review-invite-seconds:0}")
     private long reviewInviteSeconds;
 
+    /** 库存低于等于这个值就提醒商家；同一商品 1 小时最多提醒一次（Redis SETNX） */
+    @Value("${petmall.notify.low-stock-threshold:5}")
+    private int lowStockThreshold;
+    private static final String STOCK_ALERT_KEY = "petmall:notify:stock-alert:";
+
     @Override
     @Transactional
     public Order createOrder(Order order) {
@@ -154,6 +159,18 @@ public class OrderServiceImpl implements OrderService {
             if (productMapper.updateStock(item.getProductId(), -item.getQuantity()) == 0) {
                 throw new RuntimeException("商品库存不足：" + item.getProductName());
             }
+        }
+        // 库存不足提醒商家：按商品合并，1 小时最多 1 条（Redis SETNX），避免每单都催一遍
+        for (OrderItem item : order.getOrderItems()) {
+            Product fresh = productMapper.selectById(item.getProductId());
+            if (fresh == null || fresh.getMerchantId() == null) {
+                continue;
+            }
+            int left = fresh.getStock() == null ? 0 : fresh.getStock();
+            if (left > lowStockThreshold || !tryMarkStockAlerted(item.getProductId())) {
+                continue;
+            }
+            notifyService.publish(com.petmall.notify.NotifyType.STOCK_LOW, "product", item.getProductId());
         }
 
         // 清空购物车（秒杀订单不清：秒杀是独立链路，不应该动用户购物车）
@@ -464,6 +481,12 @@ public class OrderServiceImpl implements OrderService {
         } catch (DuplicateKeyException e) {
             // 支付宝会重发通知，同一 trade_no 只记一条
             log.info("异常流水已存在，跳过 orderNo={} tradeNo={}", orderNo, tradeNo);
+            return;
+        }
+        // 钱的问题必须有人盯：通知管理员（afterCommit，回滚不会误发）
+        if (anomaly.getId() != null) {
+            notifyService.publish(com.petmall.notify.NotifyType.PAYMENT_ANOMALY,
+                    "payment_anomaly", anomaly.getId());
         }
     }
 
@@ -762,6 +785,20 @@ public class OrderServiceImpl implements OrderService {
             return reviewInviteSeconds;
         }
         return Math.max(1, reviewInviteDays) * 86400L;
+    }
+
+    /**
+     * 抢"这一小时已提醒过"的标记：SETNX + 1 小时 TTL。
+     * Redis 异常时返回 true（宁可多提醒一次，也不能漏了卖断货）。
+     */
+    private boolean tryMarkStockAlerted(Long productId) {
+        try {
+            return redisson.<String>getBucket(STOCK_ALERT_KEY + productId)
+                    .trySet("1", 1L, java.util.concurrent.TimeUnit.HOURS);
+        } catch (Exception e) {
+            log.debug("库存告警去重标记失败，本次照发: {}", e.getMessage());
+            return true;
+        }
     }
 
     /** 余额支付密码是否已被锁定。Redis 异常时降级为不锁，绝不因为计数组件挂了挡住正常支付。 */
