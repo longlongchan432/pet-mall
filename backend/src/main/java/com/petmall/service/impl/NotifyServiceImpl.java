@@ -143,6 +143,13 @@ public class NotifyServiceImpl implements NotifyService {
                     create(o.getUserId(), type, "退款未通过",
                             "订单 " + o.getOrderNo() + " 的退款申请未通过，商家已拒绝，订单恢复为已完成。",
                             "order", bizId, event.getEventId());
+                } else if (o.getStatus() == 1 || o.getStatus() == 2) {
+                    // 已付款未完成的订单被拒绝退款时，以前这里没有分支：买家什么通知都收不到，
+                    // 只能自己去订单页猜「钱到底退没退」。待发货/待收货都要给回执。
+                    create(o.getUserId(), type, "退款未通过",
+                            "订单 " + o.getOrderNo() + " 的退款申请未通过，商家已拒绝，订单恢复为"
+                                    + (o.getStatus() == 1 ? "待发货" : "待收货") + "。",
+                            "order", bizId, event.getEventId());
                 }
                 return;
             }
@@ -192,13 +199,22 @@ public class NotifyServiceImpl implements NotifyService {
                 if (r == null || r.getUserId() == null || r.getStatus() == null) {
                     return;
                 }
+                // selectById 不 JOIN 商品表，审核列表才有 productName；这里兜底查一次，
+                // 否则通知文案会变成「你在「该商品」的评价已通过」
+                String pname = r.getProductName();
+                if ((pname == null || pname.isEmpty()) && r.getProductId() != null) {
+                    com.petmall.entity.Product p = productMapper.selectById(r.getProductId());
+                    if (p != null) {
+                        pname = p.getName();
+                    }
+                }
                 if ("1".equals(r.getStatus())) {
                     create(r.getUserId(), type, "评价已通过",
-                            "你在「" + nvl(r.getProductName()) + "」的评价已通过审核。",
+                            "你在「" + nvl(pname) + "」的评价已通过审核。",
                             "review", bizId, event.getEventId());
                 } else if ("2".equals(r.getStatus())) {
                     create(r.getUserId(), type, "评价未通过",
-                            "你在「" + nvl(r.getProductName()) + "」的评价未通过审核，可修改后重新提交。",
+                            "你在「" + nvl(pname) + "」的评价未通过审核，可修改后重新提交。",
                             "review", bizId, event.getEventId());
                 }
                 return;

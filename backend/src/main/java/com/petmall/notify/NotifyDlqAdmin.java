@@ -38,7 +38,27 @@ public class NotifyDlqAdmin {
         return "%DLQ%" + props.getConsumerGroup();
     }
 
-    /** 列出死信队列里的消息（只读，不动位点）。 */
+    /** 从上次处理到的位点开始读；没有记录就从最早开始。 */
+    private long startOffset(DefaultMQPullConsumer consumer, MessageQueue mq) throws Exception {
+        long min = consumer.minOffset(mq);
+        long max = consumer.maxOffset(mq);
+        long saved = -1L;
+        try {
+            saved = consumer.fetchConsumeOffset(mq, false);
+        } catch (Exception ignored) {
+            // 还没存过位点
+        }
+        long offset = saved < 0 ? min : saved;
+        if (offset < min) {
+            offset = min;
+        }
+        if (offset > max) {
+            offset = max;
+        }
+        return offset;
+    }
+
+    /** 列出死信队列里"还没被重投过"的消息（只读，不动位点）。 */
     public List<Map<String, Object>> list(int maxPerQueue) {
         List<Map<String, Object>> out = new ArrayList<>();
         if (!props.isEnabled()) {
@@ -48,10 +68,20 @@ public class NotifyDlqAdmin {
         DefaultMQPullConsumer consumer = newConsumer();
         try {
             consumer.start();
-            for (MessageQueue mq : consumer.fetchSubscribeMessageQueues(dlqTopic())) {
-                long offset = Math.max(0, consumer.minOffset(mq));
+            Set<MessageQueue> queues = consumer.fetchSubscribeMessageQueues(dlqTopic());
+            if (queues == null) {
+                return out;
+            }
+            for (MessageQueue mq : queues) {
+                long offset = startOffset(consumer, mq);
                 PullResult result = consumer.pull(mq, "*", offset, max);
-                for (MessageExt m : result.getMsgFoundList()) {
+                // pull 在 NO_NEW_MSG / OFFSET_ILLEGAL 等状态下 msgFoundList 可能为 null，
+                // 直接 for-each 会 NPE，被外层 catch 吞掉后前端只看到"空列表"（实测踩过）
+                List<MessageExt> found = result == null ? null : result.getMsgFoundList();
+                if (found == null) {
+                    continue;
+                }
+                for (MessageExt m : found) {
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("msgId", m.getMsgId());
                     row.put("queueId", m.getQueueId());
@@ -65,7 +95,7 @@ public class NotifyDlqAdmin {
             }
         } catch (Exception e) {
             // 队列不存在（还没产生死信）也会走到这里，属正常
-            log.info("读取死信队列 {} 失败（可能为空）: {}", dlqTopic(), e.getMessage());
+            log.info("读取死信队列 {} 失败（可能为空）: {}", dlqTopic(), String.valueOf(e));
         } finally {
             shutdown(consumer);
         }
@@ -84,10 +114,13 @@ public class NotifyDlqAdmin {
         try {
             consumer.start();
             Set<MessageQueue> queues = consumer.fetchSubscribeMessageQueues(dlqTopic());
+            if (queues == null) {
+                return 0;
+            }
             for (MessageQueue mq : queues) {
-                long offset = Math.max(0, consumer.minOffset(mq));
+                long offset = startOffset(consumer, mq);
                 PullResult result = consumer.pull(mq, "*", offset, max);
-                List<MessageExt> msgs = result.getMsgFoundList();
+                List<MessageExt> msgs = result == null ? null : result.getMsgFoundList();
                 if (msgs == null || msgs.isEmpty()) {
                     continue;
                 }
@@ -103,8 +136,13 @@ public class NotifyDlqAdmin {
                     producer.send(event);
                     replayed++;
                 }
-                // 处理过的位点前移，避免下次又把同一批重投一遍
+                // 位点前移并落盘：用固定 group 才能让"下次只看到新死信"这件事成立
                 consumer.updateConsumeOffset(mq, result.getNextBeginOffset());
+                try {
+                    consumer.getOffsetStore().persist(mq);
+                } catch (Exception ignored) {
+                    // 位点落盘失败只影响下一次是否重复展示，不影响已重投的消息
+                }
             }
         } catch (Exception e) {
             log.warn("死信重投失败: {}", e.getMessage());
@@ -130,9 +168,9 @@ public class NotifyDlqAdmin {
     }
 
     private DefaultMQPullConsumer newConsumer() {
-        // 用随机 group 做"只读巡检"，避免和真实消费者抢同一批位点
-        DefaultMQPullConsumer consumer =
-                new DefaultMQPullConsumer("petmall-notify-dlq-admin-" + System.currentTimeMillis());
+        // 固定管理 group：位点能落盘，重投过的不再重复展示/重复投递。
+        // （之前用随机 group，每次调用都从最早开始，同一批死信会反复出现）
+        DefaultMQPullConsumer consumer = new DefaultMQPullConsumer("petmall-notify-dlq-admin");
         consumer.setNamesrvAddr(props.getNameServer());
         return consumer;
     }

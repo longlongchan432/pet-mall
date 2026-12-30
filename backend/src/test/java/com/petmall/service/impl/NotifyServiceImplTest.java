@@ -139,4 +139,56 @@ class NotifyServiceImplTest {
 
         verify(notificationMapper, never()).insertIgnore(any());
     }
+
+    @Test
+    void refundFinished_notifiesBuyerWhenRejectedAfterShipped() {
+        // 待收货订单被商家拒绝退款：状态回到 2，买家也必须收到"未通过"回执
+        Order o = new Order();
+        o.setId(734L);
+        o.setUserId(7L);
+        o.setOrderNo("PT734");
+        o.setStatus(2);
+        when(orderMapper.selectById(734L)).thenReturn(o);
+
+        notifyService.handle(NotifyEvent.of(NotifyType.REFUND_FINISHED, "order", 734L));
+
+        verify(notificationMapper).insertIgnore(argThat(n ->
+                "REFUND_FINISHED".equals(n.getType()) && n.getUserId() == 7L
+                        && n.getContent().contains("待收货")
+                        && "REFUND_FINISHED:734".equals(n.getEventId())));
+    }
+
+    @Test
+    void refundFinished_notifiesBuyerWhenRejectedBeforeShipping() {
+        Order o = new Order();
+        o.setId(735L);
+        o.setUserId(7L);
+        o.setOrderNo("PT735");
+        o.setStatus(1);
+        when(orderMapper.selectById(735L)).thenReturn(o);
+
+        notifyService.handle(NotifyEvent.of(NotifyType.REFUND_FINISHED, "order", 735L));
+
+        verify(notificationMapper).insertIgnore(argThat(n ->
+                "REFUND_FINISHED".equals(n.getType()) && n.getContent().contains("待发货")));
+    }
+
+    @Test
+    void reviewAudited_fallsBackToProductNameWhenQueryHasNoJoin() {
+        Review r = new Review();
+        r.setId(190L);
+        r.setUserId(7L);
+        r.setProductId(170L);
+        r.setStatus("1");
+        when(reviewMapper.selectById(190L)).thenReturn(r);
+        com.petmall.entity.Product p = new com.petmall.entity.Product();
+        p.setId(170L);
+        p.setName("狗狗卫衣");
+        when(productMapper.selectById(170L)).thenReturn(p);
+
+        notifyService.handle(NotifyEvent.of(NotifyType.REVIEW_AUDITED, "review", 190L));
+
+        verify(notificationMapper).insertIgnore(argThat(n ->
+                "REVIEW_AUDITED".equals(n.getType()) && n.getContent().contains("狗狗卫衣")));
+    }
 }
