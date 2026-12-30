@@ -76,4 +76,11 @@
         WHERE payment_method = 1 AND status = 0 AND create_time &gt;= #{since}
         ORDER BY create_time ASC LIMIT #{limit}
     </select>
+
+    <!-- 站内信补漏：最近到账的充值单（用 pay_time 判断，这张表没有 update_time） -->
+    <select id="selectPaidSince" resultMap="BaseResultMap">
+        SELECT * FROM recharge_record
+        WHERE status = 1 AND pay_time &gt;= #{since}
+        ORDER BY pay_time DESC LIMIT #{limit}
+    </select>
 </mapper>

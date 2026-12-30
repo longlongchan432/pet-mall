@@ -68,6 +68,12 @@ public class OrderServiceImpl implements OrderService {
     private static final long PWD_LOCK_SECONDS = 15 * 60L;
     private static final String PWD_FAIL_KEY = "petmall:pay:pwd-fail:";
 
+    /** 收货后多久邀评（天）。默认 3 天；验收时可用 order.review-invite-seconds 直接指定秒数 */
+    @Value("${order.review-invite-days:3}")
+    private int reviewInviteDays;
+    @Value("${order.review-invite-seconds:0}")
+    private long reviewInviteSeconds;
+
     @Override
     @Transactional
     public Order createOrder(Order order) {
@@ -504,6 +510,9 @@ public class OrderServiceImpl implements OrderService {
         if (ok) {
             cacheListHelper.invalidateAfterCommit("order");
             cacheListHelper.invalidateAfterCommit("product");   // 销量变了，商品列表按销量排序要跟着变
+            // 收货 3 天后邀评：延时消息只是触发器，到点会回查"订单已完成且确实没评价"才发
+            notifyService.publishDelay(com.petmall.notify.NotifyType.ORDER_REVIEW_INVITE, "order",
+                    orderId, reviewInviteDelaySeconds(), "ORDER_REVIEW_INVITE:" + orderId);
         }
         return ok;
     }
@@ -745,6 +754,14 @@ public class OrderServiceImpl implements OrderService {
             return 2;
         }
         return 1;
+    }
+
+    /** 邀评延时秒数：优先用显式秒数（验收/临时调整），否则按天换算 */
+    private long reviewInviteDelaySeconds() {
+        if (reviewInviteSeconds > 0) {
+            return reviewInviteSeconds;
+        }
+        return Math.max(1, reviewInviteDays) * 86400L;
     }
 
     /** 余额支付密码是否已被锁定。Redis 异常时降级为不锁，绝不因为计数组件挂了挡住正常支付。 */

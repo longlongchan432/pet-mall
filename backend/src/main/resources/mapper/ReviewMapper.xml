@@ -120,6 +120,14 @@
         WHERE id = #{id}
     </update>
 
+    <!-- 站内信补漏：最近已审核的评价（status 1通过 / 2拒绝），按 id 倒序取一批靠唯一键去重 -->
+    <select id="selectAuditedForRepair" resultMap="BaseResultMap">
+        SELECT * FROM review
+        WHERE status IN ('1', '2')
+        ORDER BY id DESC
+        LIMIT #{limit}
+    </select>
+
 </mapper>
 
 

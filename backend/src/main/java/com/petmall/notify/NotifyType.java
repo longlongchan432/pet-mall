@@ -29,7 +29,11 @@ public enum NotifyType {
     /** AI 额度用到 80% */
     AI_QUOTA_WARNING,
     /** AI 额度用尽 */
-    AI_QUOTA_EXHAUSTED;
+    AI_QUOTA_EXHAUSTED,
+    /** 收货后邀评（延时 3 天，到点回查是否已评价） */
+    ORDER_REVIEW_INVITE,
+    /** 优惠券 24 小时内过期（定时任务扫，不走 MQ） */
+    COUPON_EXPIRING;
 
     public boolean isAiQuota() {
         return this == AI_QUOTA_WARNING || this == AI_QUOTA_EXHAUSTED;

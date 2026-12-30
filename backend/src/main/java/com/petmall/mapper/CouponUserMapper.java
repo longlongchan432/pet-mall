@@ -15,6 +15,12 @@ public interface CouponUserMapper {
      * 幂等——订单没用券时更新 0 行，不会报错。
      */
     int releaseByOrderId(@Param("orderId") Long orderId);
+    /**
+     * 即将过期（before 之前到期）且还没用的券，供到期提醒定时任务扫描。
+     * 返回 Map：couponUserId/userId/couponName/type/threshold/value/endTime。
+     */
+    List<java.util.Map<String, Object>> selectExpiringUnused(@Param("before") java.util.Date before,
+                                                            @Param("limit") int limit);
     // 查某用户是否已领过某券（防重复领取）
     CouponUser selectByUserAndCoupon(@Param("userId") Long userId, @Param("couponId") Long couponId);
 }

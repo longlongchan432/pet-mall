@@ -102,6 +102,10 @@ services:
       RAG_INDEX_TOKEN: ${RAG_INDEX_TOKEN:-}
       # 站内信内部写入口的共享密钥（AI 服务发额度提醒时带）；空值则只放行内网来源
       NOTIFY_INTERNAL_TOKEN: ${NOTIFY_INTERNAL_TOKEN:-}
+      # 待支付订单超时分钟数（决定待支付提醒的延时）；验收时调小可快速观察
+      ORDER_PAY_TIMEOUT_MINUTES: ${ORDER_PAY_TIMEOUT_MINUTES:-30}
+      # 收货后邀评延时：默认按天（order.review-invite-days=3），这里给秒数则优先用它
+      ORDER_REVIEW_INVITE_SECONDS: ${ORDER_REVIEW_INVITE_SECONDS:-0}
     volumes:
       # 银联证书只读挂进来（证书不入库，宿主机 /opt/pet-mall/certs/unionpay）
       - /opt/pet-mall/certs/unionpay:/opt/pet-mall/certs/unionpay:ro

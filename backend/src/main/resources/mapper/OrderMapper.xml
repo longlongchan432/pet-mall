@@ -193,5 +193,13 @@
     <select id="selectExpiredUnpaidIds" resultType="long">
         SELECT id FROM `order` WHERE status = 0 AND create_time &lt; #{deadline}
     </select>
+
+    <!-- 站内信补漏：最近有状态变化的订单（正常链路丢消息时用它兜底重放 handle） -->
+    <select id="selectRepairCandidates" resultType="com.petmall.entity.Order">
+        SELECT * FROM `order`
+        WHERE update_time &gt;= #{since}
+        ORDER BY update_time DESC
+        LIMIT #{limit}
+    </select>
 </mapper>
 

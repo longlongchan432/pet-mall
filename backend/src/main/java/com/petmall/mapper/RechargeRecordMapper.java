@@ -41,4 +41,7 @@ public interface RechargeRecordMapper {
 
     /** 待支付的支付宝充值单（定时查单补偿用）。 */
     List<RechargeRecord> selectPendingAlipay(@Param("since") java.util.Date since, @Param("limit") int limit);
+
+    /** 站内信补漏：最近到账的充值单（正常链路丢消息时兜底重放） */
+    List<RechargeRecord> selectPaidSince(@Param("since") java.util.Date since, @Param("limit") int limit);
 }

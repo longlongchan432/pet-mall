@@ -41,5 +41,11 @@ public interface OrderMapper {
     int cancelIfUnpaid(@Param("id") Long id);
     /** 超时未支付的订单 id（供定时任务扫描）。 */
     List<Long> selectExpiredUnpaidIds(@Param("deadline") Date deadline);
+
+    /**
+     * 站内信补漏候选：最近一段时间内有状态变化的订单。
+     * 按 update_time 扫，比"相信 MQ 一条不丢"务实（docs/in-site-notification-v1.md §7.3）。
+     */
+    List<Order> selectRepairCandidates(@Param("since") Date since, @Param("limit") int limit);
 }
 

@@ -24,6 +24,9 @@ public class NotificationController {
     @Autowired
     private NotifyService notifyService;
 
+    @Autowired
+    private com.petmall.notify.NotifyDlqAdmin notifyDlqAdmin;
+
     @GetMapping("/list")
     public Result<Map<String, Object>> list(@RequestParam(defaultValue = "1") int page,
                                             @RequestParam(defaultValue = "20") int size,
@@ -66,6 +69,30 @@ public class NotificationController {
         Long userId = (Long) request.getAttribute("userId");
         Map<String, Object> data = new HashMap<>();
         data.put("updated", notifyService.markAllRead(userId));
+        return Result.success(data);
+    }
+
+    /** 死信队列查看（管理员）：消费 16 次仍失败的消息，发版后可能因为代码 bug 卡在这里。 */
+    @GetMapping("/admin/dlq")
+    public Result<java.util.List<Map<String, Object>>> dlq(@RequestParam(defaultValue = "20") int max,
+                                                           HttpServletRequest request) {
+        Integer role = (Integer) request.getAttribute("role");
+        if (role == null || role != 2) {
+            return Result.error(403, "无权限访问");
+        }
+        return Result.success(notifyDlqAdmin.list(max));
+    }
+
+    /** 死信一键重投（管理员）：按当前业务状态重新生成文案，不会把过期文案投给用户。 */
+    @PostMapping("/admin/dlq/replay")
+    public Result<Map<String, Object>> replayDlq(@RequestParam(defaultValue = "20") int max,
+                                                 HttpServletRequest request) {
+        Integer role = (Integer) request.getAttribute("role");
+        if (role == null || role != 2) {
+            return Result.error(403, "无权限访问");
+        }
+        Map<String, Object> data = new HashMap<>();
+        data.put("replayed", notifyDlqAdmin.replay(max));
         return Result.success(data);
     }
 }

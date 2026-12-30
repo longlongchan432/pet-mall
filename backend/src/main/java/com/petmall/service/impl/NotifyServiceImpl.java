@@ -206,8 +206,23 @@ public class NotifyServiceImpl implements NotifyService {
                         "recharge", bizId, event.getEventId());
                 return;
             }
+            case ORDER_REVIEW_INVITE: {
+                // 延时 3 天到点：订单必须仍是已完成，且这一单确实一条评价都没有才提醒
+                Order o = orderMapper.selectById(bizId);
+                if (o == null || o.getStatus() == null || o.getStatus() != 3 || o.getUserId() == null) {
+                    return;
+                }
+                List<Review> reviewed = reviewMapper.selectByOrderId(bizId);
+                if (reviewed != null && !reviewed.isEmpty()) {
+                    return;   // 已经评过，别再催（避免"评完还催评"）
+                }
+                create(o.getUserId(), type, "评价一下这次购物吧",
+                        "订单 " + o.getOrderNo() + " 已收货，花 10 秒给商品打个分，能帮到后来的买家。",
+                        "order", bizId, event.getEventId());
+                return;
+            }
             default:
-                log.debug("站内信事件无需消费端处理 type={}（AI 额度走直写接口）", event.getType());
+                log.debug("站内信事件无需消费端处理 type={}（AI 额度/券过期走直写）", event.getType());
         }
     }
 

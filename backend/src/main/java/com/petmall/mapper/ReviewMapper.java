@@ -45,6 +45,12 @@ public interface ReviewMapper {
             @Param("id") Long id,
             @Param("status") Integer status
     );
+
+    /**
+     * 站内信补漏候选：最近已审核（通过/拒绝）的评价。
+     * review 表没有 update_time，只能按 id 倒序取一批，靠通知唯一键幂等去重。
+     */
+    List<Review> selectAuditedForRepair(@Param("limit") int limit);
 }
 
 

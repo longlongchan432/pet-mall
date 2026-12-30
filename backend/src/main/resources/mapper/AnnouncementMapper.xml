@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.petmall.mapper.AnnouncementMapper">
+    <resultMap id="BaseResultMap" type="com.petmall.entity.Announcement">
+        <id column="id" property="id"/>
+        <result column="title" property="title"/>
+        <result column="content" property="content"/>
+        <result column="target_role" property="targetRole"/>
+        <result column="publish_time" property="publishTime"/>
+        <result column="expire_time" property="expireTime"/>
+        <result column="status" property="status"/>
+        <result column="create_time" property="createTime"/>
+        <result column="read_at" property="readAt"/>
+    </resultMap>
+
+    <select id="selectActive" resultMap="BaseResultMap">
+        SELECT a.*, r.read_at
+        FROM announcement a
+        LEFT JOIN announcement_read r ON r.announcement_id = a.id AND r.user_id = #{userId}
+        WHERE a.status = 1
+          AND a.publish_time &lt;= NOW()
+          AND (a.expire_time IS NULL OR a.expire_time &gt; NOW())
+          AND (a.target_role IS NULL OR a.target_role = #{role})
+        ORDER BY a.publish_time DESC
+        LIMIT 20
+    </select>
+
+    <select id="selectAll" resultMap="BaseResultMap">
+        SELECT a.*, NULL AS read_at FROM announcement a
+        <where>
+            <if test="status != null">a.status = #{status}</if>
+        </where>
+        ORDER BY a.id DESC
+        LIMIT 100
+    </select>
+
+    <select id="selectById" resultMap="BaseResultMap">
+        SELECT a.*, NULL AS read_at FROM announcement a WHERE a.id = #{id}
+    </select>
+
+    <insert id="insert" parameterType="com.petmall.entity.Announcement" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO announcement (title, content, target_role, publish_time, expire_time, status, create_time)
+        VALUES (#{title}, #{content}, #{targetRole},
+                IFNULL(#{publishTime}, NOW()), #{expireTime}, IFNULL(#{status}, 1), NOW())
+    </insert>
+
+    <update id="updateStatus">
+        UPDATE announcement SET status = #{status} WHERE id = #{id}
+    </update>
+
+    <delete id="delete">
+        DELETE FROM announcement WHERE id = #{id}
+    </delete>
+
+    <!-- 已读记录：同一用户同一条公告只记一次 -->
+    <insert id="insertReadIgnore">
+        INSERT IGNORE INTO announcement_read (announcement_id, user_id, read_at)
+        VALUES (#{announcementId}, #{userId}, NOW())
+    </insert>
+
+    <select id="countUnread" resultType="int">
+        SELECT COUNT(*)
+        FROM announcement a
+        LEFT JOIN announcement_read r ON r.announcement_id = a.id AND r.user_id = #{userId}
+        WHERE a.status = 1
+          AND a.publish_time &lt;= NOW()
+          AND (a.expire_time IS NULL OR a.expire_time &gt; NOW())
+          AND (a.target_role IS NULL OR a.target_role = #{role})
+          AND r.id IS NULL
+    </select>
+</mapper>

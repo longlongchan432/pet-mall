@@ -41,4 +41,22 @@
     <select id="selectByUserAndCoupon" resultMap="BaseResultMap">
         SELECT * FROM coupon_user WHERE user_id = #{userId} AND coupon_id = #{couponId} LIMIT 1
     </select>
+    <!-- 即将到期且未使用：只给"24 小时内到期"的券发一次提醒 -->
+    <select id="selectExpiringUnused" resultType="java.util.Map">
+        SELECT cu.id            AS couponUserId,
+               cu.user_id       AS userId,
+               c.name           AS couponName,
+               c.type           AS couponType,
+               c.threshold      AS threshold,
+               c.value          AS couponValue,
+               DATE_FORMAT(c.end_time, '%Y-%m-%d %H:%i') AS endTime
+        FROM coupon_user cu
+        JOIN coupon c ON c.id = cu.coupon_id
+        WHERE cu.status = 0
+          AND c.end_time IS NOT NULL
+          AND c.end_time &gt; NOW()
+          AND c.end_time &lt;= #{before}
+        ORDER BY c.end_time
+        LIMIT #{limit}
+    </select>
 </mapper>

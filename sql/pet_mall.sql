@@ -360,6 +360,46 @@ CREATE TABLE `notification` (
 
 
 --
+-- Table structure for table `announcement`
+--
+
+DROP TABLE IF EXISTS `announcement`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `announcement` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `title` varchar(100) NOT NULL,
+  `content` varchar(1000) NOT NULL,
+  `target_role` int DEFAULT NULL COMMENT 'NULL=所有人，0 买家，1 商家，2 管理员',
+  `publish_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `expire_time` datetime DEFAULT NULL,
+  `status` tinyint NOT NULL DEFAULT '1' COMMENT '1 发布 / 0 下线',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_publish` (`status`,`publish_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='系统公告（docs/in-site-notification-v1.md §9）';
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+
+--
+-- Table structure for table `announcement_read`
+--
+
+DROP TABLE IF EXISTS `announcement_read`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `announcement_read` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `announcement_id` bigint NOT NULL,
+  `user_id` bigint NOT NULL,
+  `read_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_ann_user` (`announcement_id`,`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='公告已读（只记谁读过，不给每人复制公告）';
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+
+--
 -- Dumping data for table `payment_anomaly`
 --
 

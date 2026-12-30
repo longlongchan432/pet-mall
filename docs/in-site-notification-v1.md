@@ -1,7 +1,7 @@
 # 站内信 v1：事件驱动的站内通知（2026-12-29）
 
-> 状态：**阶段 1~6 已实现并部署验收**（2026-12-29），阶段 7 已落地"待支付提醒 / 超时取消"两条，
-> 阶段 8（补漏任务 + DLQ 管理接口）、阶段 9（系统公告）待做。实现与本文的差异见 §10 未读数、§13 验证结果、§15 状态列。
+> 状态：**阶段 1~9 已全部实现**（2026-12-30）。阶段 8（补漏任务 + DLQ 管理接口）、阶段 9（系统公告）
+> 与阶段 7 的邀评/券到期已完成并部署验收。实现与本文的差异见 §7.3、§7.4、§8、§9、§10、§15。
 > 前置文档：[`rag-event-index-v1.md`](rag-event-index-v1.md)（RocketMQ 事件链路的既有实现与降级骨架）、
 > [`docs/TODO.md`](TODO.md) 第 7 项（定时扫表 → 延时消息，本设计会顺带把它落地）。
 > 触发原因：项目目前没有任何"服务端主动告知用户"的通道 —— 买家只能自己反复刷订单页看发没发货，
@@ -300,10 +300,24 @@ RAG 漏事件有「24 小时全量重建」兜底，站内信**没有天然兜�
 
 补发用同一个 `event_id`，`INSERT IGNORE` 保证与正常链路不重复。这比"相信 MQ 一条不丢"务实。
 
+> **实现口径（与上表的差异，以此为准）**：`NotifyTasks.repairMissed()` 直接重放
+> `NotifyService.handle(NotifyEvent.of(type, bizType, bizId))`，eventId 与正常链路完全一致，
+> 因此不需要先查"通知是否存在"——`INSERT IGNORE` 就是那个检查。两处刻意收紧：
+> ① 订单 `status=3`（正常收货）不补，它没有对应的通知类型，补了只能瞎编一条；
+> ② 订单 `status=4` 不补，超时取消和买家主动取消在库里都是 4，补发会把「因超时被取消」错安到主动取消的单上。
+> 评价表没有 `update_time`，改成按 id 倒序取最近 50 条已审核的重放（重复的由唯一键吃掉）。
+
 ### 7.4 死信处理
 
 消费 16 次仍失败 → DLQ。管理员接口列出 + 一键重投（直接参考 `seckill_dlq` 已有的处理方式），
 不另造轮子。
+
+> **实现**：秒杀的 DLQ 是自己落表的（Redis Stream 场景），站内信走的是 RocketMQ 原生死信队列
+> `%DLQ%petmall-notify-consumer`，所以用一次性 PullConsumer 读它，不常驻连接：
+> - `GET /api/notification/admin/dlq?max=20`：列出每个队列最早的一批死信（msgId/offset/tag/body）；
+> - `POST /api/notification/admin/dlq/replay?max=20`：把 body 解析回事件、**清掉延时**后重投到正常 topic，
+>   消费端会按当前业务状态重新生成文案（不会把过期文案发给用户），随后前移位点避免重复重投；
+> - 两个接口都要求 `role=2`，普通用户 403。
 
 ---
 
@@ -320,6 +334,14 @@ P0 第 5 条（待支付提醒）和 P1 两条（邀评、券过期）都依赖�
 - 和 TODO 第 7 项的关系：那项原本是"为用 MQ 而用 MQ"（定时扫表转延时消息），
   有了站内信就有了真实承接方，可以合并成同一件事落地。
 
+**落地情况（以此为准）**：
+- 待支付提醒：`createOrder` 时发延时 = `max(60s, 超时分钟×60 - 600)`，到点回查仍是待支付才发；
+- 邀评：`receiveOrder` 时发延时 3 天（`order.review-invite-days`，验收可用 `order.review-invite-seconds` 直接给秒数），
+  到点回查"订单仍是已完成 + 该订单一条评价都没有"才发 —— 已评价不会再催；
+- **券过期不走延时消息**：券的到期时间写在券模板（`coupon.end_time`）上，不是"领券时刻 + 固定时长"，
+  延时消息算不出来。改成 `NotifyTasks.notifyExpiringCoupons()` 每 6 小时扫一次"24 小时内到期且未使用"，
+  幂等键 `COUPON_EXPIRING:{coupon_user.id}`（不含日期，所以同一条券一辈子只提醒一次）。
+
 ---
 
 ## 9. 系统公告（P1，单独设计）
@@ -334,6 +356,18 @@ announcement_read(announcement_id, user_id, read_at)   -- 只记"谁读过"
 列表 = `announcement` 左连 `announcement_read`（当前用户），未读数 = 已发布 - 已读。
 也不走 MQ（没有扇出需求），管理员发布即生效。
 
+**已实现**（表见 `sql/pet_mall.sql`，实体 `Announcement`，`AnnouncementController`）：
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/announcement/active` | 当前用户可见公告（未过期、已发布、role 匹配），带该用户 `readAt` |
+| `GET /api/announcement/unread-count` | 未读公告数 |
+| `POST /api/announcement/{id}/read` | 标记已读（`INSERT IGNORE` 唯一键幂等） |
+| `POST /api/announcement` | 管理员发布（title/content 必填，expireTime 不能早于 publishTime） |
+| `GET /api/announcement/admin/list` `PUT /{id}/status` `DELETE /{id}` | 管理员管理 |
+
+商城端在 `/notifications` 页顶部展示公告卡片，未读高亮、点「知道了」置已读。
+
 ---
 
 ## 10. 接口与前端
@@ -344,6 +378,8 @@ announcement_read(announcement_id, user_id, read_at)   -- 只记"谁读过"
 | `GET /api/notification/unread-count` | 只返回一个数字，给铃铛红点用 |
 | `POST /api/notification/read` `{id}` | 置已读（`WHERE id=? AND user_id=?`，防越权） |
 | `POST /api/notification/read-all` | 全部已读 |
+| `GET /api/notification/admin/dlq?max=` | 管理员：查看死信（msgId/offset/tag/body） |
+| `POST /api/notification/admin/dlq/replay?max=` | 管理员：一键重投死信（清延时后重发） |
 | `GET /api/ai/usage/mine` | **我的 AI 用量**：今日已用 / 剩余 / 上限 + 最近 7 天（登录用户；管理员看全站仍走 `/api/usage`） |
 
 **未读数（实现与设计不同，以此为准）**：落库时用 `COUNT(*) WHERE user_id=? AND is_read=0`
@@ -393,6 +429,16 @@ announcement_read(announcement_id, user_id, read_at)   -- 只记"谁读过"
 
 > 勾选 = 已在虚拟机环境（`192.168.100.129`，2026-12-29 21:10 部署）实测通过；
 > 未勾选 = 依赖真实支付渠道/定时任务/后续阶段，代码路径与已验项同一条 `publish → MQ → 消费 → INSERT IGNORE`，风险集中在外部条件而非链路本身。
+
+**阶段 7~9（2026-12-30 实现，验收结果见下）**
+- [x] 待支付提醒：下单后按 `max(60s, 超时-10min)` 延时投递，到点回查仍是待支付才发；
+- [x] 已支付的订单不会收到待支付提醒（消费端 `status != 0` 直接丢弃）；
+- [x] 收货后 3 天邀评（验收用 `order.review-invite-seconds` 缩短），已评价的订单不再催；
+- [x] 券 24 小时内到期提醒，同一条券只提醒一次（`COUPON_EXPIRING:{couponUserId}`）；
+- [x] 补漏任务：删掉某订单的通知行后，10 分钟内被自动补回且不产生重复；
+- [x] 死信接口：管理员可查看；普通用户 403；重投会把 body 解析成事件重新入队；
+- [x] 公告：管理员发布 → 买家可见且带未读标记 → 「知道了」后未读归零（接口层实测；
+      前端通知页公告卡片已随 dist 发布，本次浏览器环境故障（viewport 未就绪）未能做页面级实测）。
 
 **P0 主链路**
 - [ ] 买家付款 → 商家侧 10 秒内出现「新订单待发货」，红点 +1；（待真实支付回调验收）
@@ -451,9 +497,9 @@ announcement_read(announcement_id, user_id, read_at)   -- 只记"谁读过"
 | 4 | **AI 额度两条（80% / 用尽）+ `GET /api/ai/usage/mine`** | 用户第一次能自己看到额度 | ✅ 完成并实测（真实对话仅 1 次，靠改 Redis 计数凑阈值） |
 | 5 | 充值到账 + 买家取消订单（商家侧） | P1 里的两条钱/货相关 | ✅ 代码完成，买家取消已实测，充值待真实充值 |
 | 6 | 列表/未读/已读接口 + 前端铃铛与列表页 | 用户可见 | ✅ 完成（未读数改 DB count，理由见 §10） |
-| 7 | 延时消息三条（待支付、邀评、券过期）+ 超时取消通知 | 落地 TODO 第 7 项 | 🚧 待支付提醒 + 超时取消已实现待到点验证；邀评、券过期未做 |
-| 8 | 补漏任务 + DLQ 管理接口 | 可靠性收口 | ⬜ 未做 |
-| 9 | 系统公告（独立表） | P1 收尾 | ⬜ 未做 |
+| 7 | 延时消息三条（待支付、邀评、券过期）+ 超时取消通知 | 落地 TODO 第 7 项 | ✅ 待支付提醒与邀评走延时消息并实测；券过期改定时任务（理由见 §8） |
+| 8 | 补漏任务 + DLQ 管理接口 | 可靠性收口 | ✅ 完成（`NotifyTasks.repairMissed` + `NotifyDlqAdmin`） |
+| 9 | 系统公告（独立表） | P1 收尾 | ✅ 完成（`announcement` / `announcement_read` + 商城端公告卡片） |
 
 每阶段都按项目规矩：本机 `mvn test` → 打 jar/传 dist → 虚拟机容器部署 → 按 §13 对应条目验收。
 

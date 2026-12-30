@@ -8,6 +8,20 @@
       </div>
     </div>
 
+    <!-- 系统公告：独立表，不给每个用户复制记录；未读的高亮，点「知道了」标记已读 -->
+    <div v-if="announcements.length" class="ann-list">
+      <div v-for="a in announcements" :key="a.id" :class="['ann-item', { unread: !a.readAt }]">
+        <div class="ann-head">
+          <span class="ann-title"><i class="el-icon-bell"></i> {{ a.title }}</span>
+          <span class="ann-time">{{ fmtTime(a.publishTime) }}</span>
+        </div>
+        <div class="ann-content">{{ a.content }}</div>
+        <div class="ann-foot" v-if="!a.readAt">
+          <el-button type="text" size="mini" @click="readAnnouncement(a)">知道了</el-button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="loading" class="notify-empty">加载中…</div>
     <div v-else-if="!list.length" class="notify-empty">
       <i class="el-icon-bell"></i>
@@ -45,6 +59,7 @@ export default {
   data() {
     return {
       list: [],
+      announcements: [],
       unread: 0,
       page: 1,
       size: 20,
@@ -56,6 +71,7 @@ export default {
   },
   created() {
     this.reload()
+    this.loadAnnouncements()
   },
   methods: {
     headers() {
@@ -95,6 +111,21 @@ export default {
       } finally {
         this.loadingMore = false
       }
+    },
+    async loadAnnouncements() {
+      try {
+        const resp = await fetch('/api/announcement/active', { headers: this.headers() })
+        const data = await resp.json()
+        if (data.code === 200) {
+          this.announcements = data.data || []
+        }
+      } catch (e) { /* 公告拿不到不影响通知列表 */ }
+    },
+    async readAnnouncement(a) {
+      try {
+        await fetch(`/api/announcement/${a.id}/read`, { method: 'POST', headers: this.headers() })
+        a.readAt = new Date().toISOString()
+      } catch (e) { /* ignore */ }
     },
     async open(n) {
       if (n.isRead === 0) {
@@ -151,4 +182,12 @@ export default {
 .notify-item .n-time { font-size: 12px; color: #bbb; }
 .notify-item .n-content { margin-top: 6px; font-size: 13px; color: #666; line-height: 1.6; }
 .notify-more { text-align: center; color: #bbb; padding: 14px 0; font-size: 12px; }
+.ann-list { margin-bottom: 12px; }
+.ann-item { border: 1px solid #ecf5ff; background: #f4f9ff; border-radius: 6px; padding: 12px 14px; margin-bottom: 10px; }
+.ann-item.unread { border-color: #c6e2ff; }
+.ann-item .ann-head { display: flex; justify-content: space-between; align-items: center; }
+.ann-item .ann-title { font-size: 14px; font-weight: 600; color: #1f6feb; }
+.ann-item .ann-time { font-size: 12px; color: #a8b6c8; }
+.ann-item .ann-content { margin-top: 6px; font-size: 13px; color: #555; line-height: 1.6; white-space: pre-wrap; }
+.ann-item .ann-foot { text-align: right; margin-top: 4px; }
 </style>
