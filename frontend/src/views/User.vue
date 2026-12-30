@@ -58,6 +58,45 @@
                   <!-- 把真正会提交的金额明示出来，避免"选 500 却按 1 元付款"这种误解 -->
                   <p class="tip">本次充值金额：<b>¥{{ payAmount || 0 }}</b> 元</p>
                 </el-form>
+
+                <!-- 充值记录：涉及金额，用户有权自己对账（管理员侧另有全量视角） -->
+                <div class="recharge-history">
+                  <div class="history-head">
+                    <span>我的充值记录</span>
+                    <el-button type="text" size="mini" @click="loadRechargeRecords">刷新</el-button>
+                  </div>
+                  <el-table :data="rechargeRecords" size="mini" empty-text="还没有充值记录" v-loading="rechargeLoading">
+                    <el-table-column label="时间" width="150">
+                      <template slot-scope="{ row }">{{ formatTime(row.createTime) }}</template>
+                    </el-table-column>
+                    <el-table-column prop="rechargeNo" label="充值单号" min-width="190" show-overflow-tooltip></el-table-column>
+                    <el-table-column label="金额" width="90">
+                      <template slot-scope="{ row }">¥{{ Number(row.amount || 0).toFixed(2) }}</template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="110">
+                      <template slot-scope="{ row }">
+                        <el-tag size="mini" :type="row.status === 1 ? 'success' : (row.status === 0 ? 'warning' : 'danger')">
+                          {{ rechargeStatusText(row.status) }}
+                        </el-tag>
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="到账时间" width="150">
+                      <template slot-scope="{ row }">{{ row.payTime ? formatTime(row.payTime) : '—' }}</template>
+                    </el-table-column>
+                    <el-table-column label="操作" width="90">
+                      <template slot-scope="{ row }">
+                        <el-button v-if="row.status === 0" type="text" size="mini"
+                                   @click="queryRowResult(row)">查询结果</el-button>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                  <el-pagination
+                    v-if="rechargeTotal > rechargeSize"
+                    small layout="prev, pager, next"
+                    :current-page="rechargePage" :page-size="rechargeSize" :total="rechargeTotal"
+                    @current-change="handleRechargePageChange"
+                    style="margin-top: 10px; text-align: right"></el-pagination>
+                </div>
               </div>
             </el-tab-pane>
             <el-tab-pane label="我的评价" name="reviews">
@@ -236,6 +275,12 @@ export default {
       },
       rechargeForm: { amount: 100 },
       pendingRechargeNo: null,
+      // 我的充值记录（对账用）
+      rechargeRecords: [],
+      rechargeLoading: false,
+      rechargePage: 1,
+      rechargeSize: 10,
+      rechargeTotal: 0,
       myReviews: [],
       // 优惠券
       availableCoupons: [],
@@ -276,6 +321,7 @@ export default {
   watch: {
     activeTab(val) {
       if (val === 'reviews') this.loadMyReviews()
+      if (val === 'recharge') this.loadRechargeRecords()
       if (val === 'pets') this.loadPetProfiles()
       if (val === 'coupon') {
         this.loadAvailableCoupons()
@@ -456,6 +502,49 @@ export default {
         this.$message.error('查询失败')
       }
     },
+    rechargeStatusText(status) {
+      if (status === 1) return '已到账'
+      if (status === 0) return '待支付'
+      return '异常已退款'
+    },
+    async loadRechargeRecords() {
+      this.rechargeLoading = true
+      try {
+        const res = await api.get('/user/recharge/list', {
+          params: { page: this.rechargePage, size: this.rechargeSize }
+        })
+        if (res.code === 200) {
+          this.rechargeRecords = res.data.list || []
+          this.rechargeTotal = res.data.total || 0
+        }
+      } catch (e) {
+        // 拦截器统一提示
+      } finally {
+        this.rechargeLoading = false
+      }
+    },
+    handleRechargePageChange(page) {
+      this.rechargePage = page
+      this.loadRechargeRecords()
+    },
+    /** 记录行里的「查询结果」：主动查一次支付状态，到账就刷新余额与列表 */
+    async queryRowResult(row) {
+      try {
+        const res = await api.get(`/user/recharge/status/${row.rechargeNo}`)
+        if (res.code === 200) {
+          if (res.data.paid) {
+            this.$message.success('充值已到账，余额已更新')
+            await this.loadUserInfo()
+            this.$store.dispatch('getUserInfo')
+            this.loadRechargeRecords()
+          } else {
+            this.$message.info('还未到账，请完成支付后再查')
+          }
+        }
+      } catch (e) {
+        this.$message.error('查询失败')
+      }
+    },
     async loadUserInfo() {
       try {
         const res = await api.get('/user/info')
@@ -602,6 +691,23 @@ export default {
 .recharge-box .unit {
   margin-left: 8px;
   color: #909399;
+}
+
+.recharge-history {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px dashed #ebeef5;
+  max-width: 860px;
+}
+
+.recharge-history .history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 10px;
 }
 
 .empty-reviews {

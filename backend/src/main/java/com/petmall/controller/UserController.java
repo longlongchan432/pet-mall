@@ -295,6 +295,27 @@ public class UserController {
     }
 
     /**
+     * 我的充值记录：只返回当前登录用户自己的单（涉及金额，用户有权对账）。
+     * 管理员视角仍走 /admin/recharge/list。
+     */
+    @GetMapping("/recharge/list")
+    public Result<Map<String, Object>> myRechargeList(
+            @RequestParam(defaultValue = "1") Integer page,
+            @RequestParam(defaultValue = "10") Integer size,
+            HttpServletRequest request) {
+        Long userId = (Long) request.getAttribute("userId");
+        int p = page == null || page < 1 ? 1 : page;
+        int s = size == null || size < 1 ? 10 : Math.min(size, 50);
+        List<RechargeRecord> records = rechargeRecordMapper.selectByPage(userId, null, (p - 1) * s, s);
+        Map<String, Object> data = new HashMap<>();
+        data.put("list", records);
+        data.put("total", rechargeRecordMapper.count(userId, null));
+        data.put("page", p);
+        data.put("size", s);
+        return Result.success(data);
+    }
+
+    /**
      * 管理员分页查询充值记录（只读，仅role=2可访问）。
      * 充值全自动到账，无人工审核——异常单在 /pay/anomalies 监控。
      */
