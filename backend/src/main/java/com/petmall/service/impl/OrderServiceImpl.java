@@ -305,7 +305,9 @@ public class OrderServiceImpl implements OrderService {
                 && Integer.valueOf(0).equals(payment.getStatus());
         if (payment == null) {
             payment = new Payment();
-            payment.setPaymentNo("PAY" + System.currentTimeMillis());
+            // 用订单号派生：payment_no 有唯一索引，原来用 currentTimeMillis 时
+            // 两笔订单在同一毫秒支付会撞唯一键，直接 500
+            payment.setPaymentNo("PAY" + order.getOrderNo());
             payment.setOrderId(orderId);
             payment.setOrderNo(order.getOrderNo());
             payment.setAmount(paidAmount);
