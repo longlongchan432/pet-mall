@@ -1,40 +1,83 @@
-# 四端容器化部署到 Ubuntu 虚拟机（Docker Compose）v1
+# 容器化部署到 Ubuntu 虚拟机（Docker Compose）v1
 
-> 状态：**已上线（2026-12-03）**。六个容器（四端 + MySQL + Redis）已在 `192.168.100.129` 上真实跑通，
+> 状态：**已上线**。2026-12-03 首次以六容器上线；**2026-12-30 更新为八容器 / 五端**（新增商家中心
+> `petmall-merchant`、Milvus 纳入 compose、图片全量迁阿里云 OSS）。本文 §1~§9 保留首次上线的
+> 原始执行记录与排查过程（其中的容器数量、`/srv/petmall/upload` 共享目录按当时状态描述），
+> **当前实际形态、命令与验收以开头的「现状快照」和 `一键启动脚本/启动八个容器.txt` 为准**。
 > 数据走路线 B（从 Windows 的 MySQL dump 迁入），构建走「**Windows 本机构建产物 → 传进容器 → 容器只运行**」，
 > 不在容器里跑 Maven / npm。本文按实际执行过程重写了 §2 / §5.2 / §6，其余保留原始预判与排查记录。
 >
 > 架构原则（本次部署遵循）：构建在开发者机器上做，容器只负责运行。
 > `backend/Dockerfile` 是单阶段 `FROM eclipse-temurin:8-jre + COPY jar`；
-> `frontend/` 与 `admin/` 的 Dockerfile 是 `FROM nginx:1.20.2 + COPY dist`；
+> `frontend/`、`admin/`、`merchant/` 的 Dockerfile 是 `FROM nginx:1.20.2 + COPY dist`；
 > 只有 `ai-service` 仍在容器里 `pip install`（有清华源，30 秒完成）。
+
+## 现状快照（2026-12-30）
+
+虚拟机上现在是 **8 个容器**（五端 + MySQL + Redis + Milvus），全部由 `docker-compose.yml` 管理：
+
+| 容器 | 端口 | 说明 |
+|---|---|---|
+| `petmall-web` | 8081 | 商城端（买家），nginx 转发 `/api`、`/ai` |
+| `petmall-merchant` | **8084** | 商家中心（仅 `role=1`），nginx 只转发 `/api` |
+| `petmall-admin` | 8083 | 后台管理（仅 `role=2`），nginx 转发 `/api`、`/ai` |
+| `petmall-backend` | 8080 | Spring Boot 2.7.18 / JRE8，context-path `/api` |
+| `petmall-ai` | 8082 | FastAPI + SSE + RAG（Milvus 向量检索） |
+| `petmall-mysql` | 不发布 | MySQL 8，数据卷持久化 |
+| `petmall-redis` | 不发布 | Redis 7（AOF），AI 限流/秒杀/登录安全/评价审核 |
+| `milvus-standalone` | 19530 / 9091 | RAG 向量库（standalone，嵌入式 etcd），名字没有 petmall 前缀 |
+
+与 2026-12-03 首次上线的差异：
+
+- **商家端拆成独立工程**：`merchant/`（端口 8084），admin 只剩管理员功能；两端登录页与路由守卫互斥。
+- **图片全部走阿里云 OSS**（2026-12-29 统一）：虚拟机不再有 `/srv/petmall/upload`，
+  三个 nginx 里也没有 `/upload` location；图片 URL 形如
+  `https://java-aichenshilin.oss-cn-beijing.aliyuncs.com/upload/<uuid>.png`。
+- **Milvus 纳入 compose**（复用宿主机 `/root/volumes/milvus`），不再单独 `docker start`。
+- **RocketMQ 仍是外部的 2 主 2 从集群**（两台机器 `/opt/rocketmq-cluster`），不占本项目 compose；
+  承载 `PETMALL_RAG_INDEX`（商品/评价增量索引）与 `PETMALL_NOTIFY`（站内信）两个 topic。
+
+当前运维命令（完整版见 `一键启动脚本/启动八个容器.txt`）：
+
+```bash
+cd /opt/pet-mall
+docker compose ps                        # 八行全 Up 即成功
+docker compose start                     # 日常启动（容器还在、只是 Exited）
+docker compose up -d --build petmall-web # 只重建某个前端（admin / merchant 同理）
+docker compose stop                      # 停止，别用 down
+```
 
 ## 0. 你会得到什么
 
-跑完之后，虚拟机上是 **6 个容器**（四端 + MySQL + Redis），端口与你现在 Windows 上开发时一模一样，浏览器直接开 IP 即可：
+跑完之后，虚拟机上是 **8 个容器**（五端 + MySQL + Redis + Milvus），端口与你现在 Windows 上开发时一致
+（多了一个商家中心 8084），浏览器直接开 IP 即可：
 
 | 容器 | 内容 | 宿主机端口 | 你会用它做什么 |
 |---|---|---|---|
 | `petmall-mysql` | MySQL 8 | 不发布（只在 compose 网络内） | 数据。想用 Navicat 连就取消 compose 里那两行注释 |
-| `petmall-redis` | Redis 7（AOF，256MB） | 不发布（只在 compose 网络内） | AI 对话限流与用量统计 |
+| `petmall-redis` | Redis 7（AOF，256MB） | 不发布（只在 compose 网络内） | AI 限流与用量统计、秒杀预扣、登录安全、评价审核 |
+| `milvus-standalone` | Milvus 3.0.3（standalone） | 19530 / 9091 | RAG 向量库（商品 + 评价向量） |
 | `petmall-backend` | Spring Boot 2.7.18 / JRE8（**本地 jar**） | **8080** | `/api/...` 业务接口（context-path 就是 `/api`） |
 | `petmall-ai` | FastAPI + SSE（pip 装依赖） | **8082** | AI 导购（`/health`、`/api/chat/stream`） |
-| `petmall-web` | Vue2 构建产物 dist → nginx | **8081** | 商城端；顺带发 `/api`、`/ai`、`/upload` |
-| `petmall-admin` | 同上 | **8083** | 后台/商家端；顺带发 `/api`、`/ai`、`/upload`（`/ai` 供管理员看 AI 用量） |
+| `petmall-web` | Vue2 构建产物 dist → nginx | **8081** | 商城端；顺带发 `/api`、`/ai` |
+| `petmall-merchant` | 同上（独立工程） | **8084** | 商家中心（仅 role=1）；顺带发 `/api` |
+| `petmall-admin` | 同上 | **8083** | 后台管理（仅 role=2）；顺带发 `/api`、`/ai`（管理员 AI 用量页） |
 
-架构上唯一和开发形态不同的地方：**图片不再走 SFTP，改成共享目录**。
+架构上唯一和开发形态不同的地方：**图片不走本地目录，统一存阿里云 OSS**。
 
 ```
 浏览器 ──:8081──▶ petmall-web(nginx) ──/api──▶ petmall-backend ──▶ petmall-mysql
-                          │  ──/ai──▶ petmall-ai ──▶ (DeepSeek API)
-                          └──/upload──▶ /srv/petmall/upload （容器内 bind mount，和宿主同一份文件）
+       ──:8084──▶ petmall-merchant ──/api──┘        │
+       ──:8083──▶ petmall-admin  ──/api, /ai        ├──▶ RocketMQ ──▶ petmall-ai ──▶ Milvus
+                          └──────────/ai──▶ petmall-ai ──▶ DeepSeek API
+后端上传/读取图片 ──▶ 阿里云 OSS（返回完整 URL，前端不再拼 /upload 相对路径）
 ```
 
-为什么同机部署要把 SFTP 换成共享目录：SFTP 的价值在「文件服务器在另一台机器」。同一台机器上还 SSH 连自己，
-只是多了一次网络往返、多一套密钥管理、多一个失败点。**跨机部署的写法保留在 §9**，那边继续用你已经调通的 SFTP 那套。
+为什么同机部署要把 SFTP 换成共享目录 → 后来再换成 OSS：SFTP 的价值在「文件服务器在另一台机器」，
+同机还 SSH 连自己只是多一个失败点；共享目录又让「图在本机能看、换台机器全裂」成为可能，
+而且云端视觉模型取不到内网 `/upload/` 地址。最终统一到 OSS，三条 URL 契约收敛成一条。
+跨机部署的历史写法保留在 §9（其中 SFTP 配置现已删除，仅作参考）。
 
-老图不会丢：`/srv/petmall/upload` 现在就在虚拟机上（63 个文件），容器直接挂它，数据库里 `/upload/<uuid>.png` 这类相对路径
-一个都不用改。
 
 ---
 
@@ -56,7 +99,7 @@ docker --version                 # 期望：Docker version 29.x
 docker compose version           # 期望：v2.x / v5.x（插件）。注意命令是 docker compose，不是 docker-compose
 df -h /                          # 期望：还剩 ≥10G
 free -h                          # 期望：Mem total ≥3G（这台是 3.3G，够跑，但构建 npm 时要小心，见 §7-5）
-ss -ltnp | grep -E ':80|:8080|:8081|:8082|:8083|:3306'   # 期望：只有 80 被 native nginx 占用，其余空
+ss -ltnp | grep -E ':80|:8080|:8081|:8082|:8083|:8084|:3306|:19530'   # 期望：只有 80 被 native nginx 占用，其余空
 docker ps -a --format '{{.Names}}\t{{.Status}}'          # 期望：全是 Exited，其中有一个叫 mysql（名字已被占！）
 docker images | head -20         # mysql:8 和 nginx:1.20.2 已在本地 → 本次构建不用再拉它们
 ```
@@ -65,7 +108,8 @@ docker images | head -20         # mysql:8 和 nginx:1.20.2 已在本地 → 本
 
 - Docker 29.9.1；Compose 是**插件**，`docker-compose` 命令不存在。
 - 磁盘 `/` 38G，已用 22G，**剩 14G**；内存 3.3G。
-- 80 端口被**之前我给你装的 native nginx** 占着（只服务 `/upload`），其余 8080/8081/8082/8083/3306 全空闲。
+- 80 端口被**之前装的 native nginx** 占着（与项目无关，项目端都在 8080~8084），
+  其余 8080/8081/8082/8083/8084/3306/19530 全空闲。
 - 已有镜像 `mysql:8`、`nginx:1.20.2`、`redis`、`app-tlias`、`milvus` 等 —— 我们正好复用前两个。
 - 已有一个退出的容器叫 `mysql`（别的课程的 demo）→ 所以本项目一律命名 `petmall-*`，不跟你抢名字。
 
@@ -74,12 +118,13 @@ docker images | head -20         # mysql:8 和 nginx:1.20.2 已在本地 → 本
 - 项目根目录：`D:\Dev\Projects\pet-mall`。
 - **先在 Windows 上把构建产物做出来**（容器里不再编译）：
   - `cd backend && mvn -q package -DskipTests` → `target/pet-travel-station-1.0.0.jar`（64MB）
-  - `cd frontend && npm run build` → `dist/`
-  - `cd admin && npm run build` → `dist/`
+  - `cd frontend && npm run build` → `dist/`（商城）
+  - `cd merchant && npm run build` → `dist/`（商家中心）
+  - `cd admin && npm run build` → `dist/`（后台管理）
 - 需要传的东西：源码（作构建上下文）+ `sql/` + `docker-compose.yml` / `Dockerfile` / `nginx.conf` / `.env.example`
-  + 上面三个构建产物。
+  + 上面四个构建产物（jar + 三个 dist）。
 - **不要**传：`node_modules/`（Windows 版，平台相关）、`backend/target/` 里除了那个 jar 以外的东西、
-  `petmall/upload/`（虚拟机 `/srv/petmall/upload` 已有老图）、`.ssh/`（密钥绝不能进项目目录）。
+  `petmall/upload/`（本机历史图片，已迁 OSS）、`.ssh/`（密钥绝不能进项目目录）。
 
 ---
 
@@ -93,6 +138,7 @@ cd /d/Dev/Projects/pet-mall
 # ── 0) 本机构建（关键：容器里不再做这三步）────────────────────────
 (cd backend  && mvn -q package -DskipTests)
 (cd frontend && npm run build)
+(cd merchant && npm run build)
 (cd admin    && npm run build)
 
 # ── 1) 源码包：排除本机专用目录与密钥 ──────────────────────────────
@@ -105,19 +151,21 @@ scp -i .ssh/petmall_deploy /tmp/petmall-src.tgz root@<SERVER_IP>:/tmp/
 scp -i .ssh/petmall_deploy backend/target/pet-travel-station-1.0.0.jar \
     root@<SERVER_IP>:/opt/pet-mall/backend/pet-travel-station-1.0.0.jar
 (cd frontend && tar -czf /tmp/frontend-dist.tgz dist)
+(cd merchant && tar -czf /tmp/merchant-dist.tgz dist)
 (cd admin    && tar -czf /tmp/admin-dist.tgz dist)
-scp -i .ssh/petmall_deploy /tmp/frontend-dist.tgz /tmp/admin-dist.tgz root@<SERVER_IP>:/tmp/
+scp -i .ssh/petmall_deploy /tmp/frontend-dist.tgz /tmp/merchant-dist.tgz /tmp/admin-dist.tgz root@<SERVER_IP>:/tmp/
 
 # ── 3) 在虚拟机上解开 ──────────────────────────────────────────────
 ssh -i .ssh/petmall_deploy root@<SERVER_IP> '
   mkdir -p /opt/pet-mall/backend/target
   tar -xzf /tmp/petmall-src.tgz -C /opt/pet-mall
   cd /opt/pet-mall/frontend && tar -xzf /tmp/frontend-dist.tgz
+  cd /opt/pet-mall/merchant && tar -xzf /tmp/merchant-dist.tgz
   cd /opt/pet-mall/admin    && tar -xzf /tmp/admin-dist.tgz
   ls /opt/pet-mall'
 ```
 
-期望看到 `admin  ai-service  backend  docker-compose.yml  docs  frontend  petmall  README.md  sql`。
+期望看到 `admin  ai-service  backend  docker-compose.yml  docs  frontend  merchant  petmall  README.md  sql`。
 
 > 源码包约 1MB，两个 dist 包合计约 5MB，jar 64MB。网络慢时 jar 最费时，但只传一次。
 >
@@ -137,7 +185,7 @@ ssh -i .ssh/petmall_deploy root@<SERVER_IP> '
 （admin/admin123、merchant1/merchant123、user1~user5/petmallDemo2026）和示例商品。
 
 代价：**你最近在 Windows 上测试产生的数据（自己加的商品、订单、评价）会没有**。
-图片文件不会丢 —— 它们一直在 `/srv/petmall/upload`。
+图片文件不会丢 —— 它们全在阿里云 OSS，和数据库无关。
 
 ### 路线 B：把你现在正在用的数据迁过去
 
@@ -251,20 +299,14 @@ curl -s http://<SERVER_IP>:8080/api/category/public/list | head -c 200; echo
 # ② AI 服务活着
 curl -s http://<SERVER_IP>:8082/health; echo
 
-# ③ 上传图还能直出（拿一张真实存在的旧图）
-curl -s -o /dev/null -w '%{http_code} %{content_type}\n' \
-  http://<SERVER_IP>:8081/upload/01d035f7-03d9-4a25-9138-187397189bd1.png
-# 期望：200 image/png
+# ③ 商品图走 OSS（接口返回的 image 应是完整 https URL）
+curl -s http://<SERVER_IP>:8080/api/product/public/list?page=1\&size=1 \
+  | grep -o 'https://[^"]*oss[^"]*' | head -1
+# 期望：https://java-aichenshilin.oss-cn-beijing.aliyuncs.com/upload/xxx.png
 
-# ④ 后台端也能发图（这条是之前修过的「后台预览 404」）
-curl -s -o /dev/null -w '%{http_code}\n' \
-  http://<SERVER_IP>:8083/upload/01d035f7-03d9-4a25-9138-187397189bd1.png
-# 期望：200
-
-# ⑤ 容器里看到的图片目录 = 宿主目录（同一份文件）
-docker compose exec petmall-backend sh -c 'ls /srv/petmall/upload | wc -l'
-ls /srv/petmall/upload | wc -l
-# 两个数字应相同（现在约 63）
+# ④ OSS 凭据是否注入（没配只影响上传，不影响浏览）
+docker compose exec petmall-backend sh -c 'echo ${ALIYUN_OSS_BUCKET}'
+# 期望：java-aichenshilin（空则 .env 里没填 AK/SK）
 
 # ⑥ 中文没乱码
 docker compose exec -T petmall-mysql mysql -uroot -pyour_mysql_password pet_mall \
@@ -277,13 +319,10 @@ docker compose exec -T petmall-mysql mysql -uroot -pyour_mysql_password pet_mall
 1. `http://<SERVER_IP>:8081` 商城首页 —— 商品图正常显示（不是裂图）。
 2. 登录 `user1/petmallDemo2026` → 商品详情 → 加入购物车 → 下单（订单列表里时间应是本地时间，不是差 8 小时）。
 3. 打开右下角 AI 导购，随便问一句 —— 应**逐字吐出来**（流式）。如果卡很久然后一次性全出来，是 §7-10。
-4. `http://<SERVER_IP>:8083` 后台 → `merchant1/merchant123` 登录 → 商品管理 → **上传一张新商品图** →
-   保存成功后回到列表，图应能显示。
-5. 上传完成后去虚拟机上确认文件真的落地了：
-   ```bash
-   ls -lt /srv/petmall/upload | head -3
-   ```
-   最新那个 uuid 文件名就是刚传的。
+4. `http://<SERVER_IP>:8084` 商家中心 → `merchant1/123456` 登录 → 商品管理 → **上传一张新商品图** →
+   保存成功后回到列表，图应能显示（返回的是 OSS 完整 URL）。
+5. `http://<SERVER_IP>:8083` 后台 → `admin/admin123` 登录，确认能进、且没有商家菜单；
+   再试 `merchant1/123456` 登录后台，应提示「非管理员账号」。
 
 这 5 步全过，就是真的上线成功了。第 4 步是你上次踩坑的地方（`.vue.config.js` 代理顺序 + 组件硬编码域名），
 容器版已经用容器内 nginx 代理规避掉了，但**验收仍然要照浏览器真实点击路径跑一遍**。
@@ -309,15 +348,19 @@ ssh root@<SERVER_IP> 'cd /opt/pet-mall && docker compose up -d --build petmall-b
 ### 6.2 只改了前端（商城 / 后台）
 
 ```bash
-# Windows（只重建改动的那一个）
-cd frontend && npm run build     # 或 cd admin && npm run build
-(cd frontend && tar -czf /tmp/frontend-dist.tgz dist)   # admin 同理
-scp -i .ssh/petmall_deploy /tmp/frontend-dist.tgz root@<SERVER_IP>:/tmp/
+# Windows（只重建改动的那一个：frontend / merchant / admin）
+cd frontend && npm run build     # 商家端是 cd merchant；后台是 cd admin
 
-# 虚拟机：先解包覆盖 dist，再重建镜像（nginx 配置是打进镜像的，restart 不够）
+# 传 dist 并重建对应容器（以商城为例）
+tar -czf /tmp/web-dist.tgz -C frontend dist
+scp -i .ssh/petmall_deploy /tmp/web-dist.tgz root@<SERVER_IP>:/tmp/
 ssh root@<SERVER_IP> '
-  cd /opt/pet-mall/frontend && rm -rf dist && tar -xzf /tmp/frontend-dist.tgz
+  cd /opt/pet-mall/frontend && rm -rf dist && tar -xzf /tmp/web-dist.tgz
   cd /opt/pet-mall && docker compose up -d --build petmall-web'
+
+# 商家中心 / 后台管理把路径和容器名换掉即可：
+#   merchant → /opt/pet-mall/merchant → petmall-merchant
+#   admin    → /opt/pet-mall/admin    → petmall-admin
 ```
 
 ### 6.3 只改了 nginx.conf
@@ -346,16 +389,16 @@ ssh root@<SERVER_IP> 'cd /opt/pet-mall && docker compose up -d --build petmall-a
 |---|---|---|---|
 | 1 | `docker-compose: command not found` | 这台机器只有 Compose 插件，没有独立的 `docker-compose` 可执行文件 | 一律用 `docker compose ...`（中间是空格） |
 | 2 | `docker compose config` 报 `required variable DEEPSEEK_API_KEY is missing` | 根目录没有 `.env`，或没写 `DEEPSEEK_API_KEY=` | 回到 §4 |
-| 3 | 启动报 `port is already allocated` | 80 被 native nginx 占（本项目没用到 80）；或你之前有残留容器 | `docker ps -a` 看谁占着；本项目映射的是 8081/8083/8080/8082/3306，正常不冲突 |
+| 3 | 启动报 `port is already allocated` | 80 被 native nginx 占（本项目没用到 80）；或你之前有残留容器 | `docker ps -a` 看谁占着；本项目映射的是 8081/8083/8084/8080/8082/19530，正常不冲突 |
 | 4 | 报容器名冲突（`mysql` 已存在） | 虚拟机里有别的课程留下的同名容器 | 本项目全部叫 `petmall-*`，compose 里写死了 `container_name`，正常不会撞。真撞了就 `docker rm 那个名字`（先确认里面没有你要的数据） |
-| 5 | ~~构建中途容器被 kill / `npm run build` 卡死~~（旧架构的坑，新架构已规避） | 以前 npm build 在容器里跑，3.3G 内存扛不住并发 | 现在前端 dist / 后端 jar 都在 Windows 本机构建，容器只 COPY 产物；实测六容器运行时可用内存 1.6G、swap 3.8G 几乎没用，**4G 够用不用加到 6G** |
+| 5 | ~~构建中途容器被 kill / `npm run build` 卡死~~（旧架构的坑，新架构已规避） | 以前 npm build 在容器里跑，3.3G 内存扛不住并发 | 现在前端 dist / 后端 jar 都在 Windows 本机构建，容器只 COPY 产物；六容器时实测可用内存 1.6G，加上 Milvus（约 644MiB）后的八容器仍够跑，**4G 够用不用加到 6G** |
 | 6 | 磁盘写满 / 构建报 `no space left on device` | `/` 只剩 14G，构建缓存 + 镜像很吃空间 | 先看占用 `docker system df`；回收不用的：`docker system prune -a`（会删掉 tlias/milvus 那些不再用的镜像和构建缓存，**执行前看一眼 `docker images` 确认没有你要留的**） |
 | 7 | ~~`npm ci` 报 lock 文件不匹配~~（旧架构的坑，新架构已规避） | 以前 `npm ci` 在容器里跑 | 现在 npm build 在 Windows 本机执行；真遇到 lock 不匹配，直接在 `frontend/` 或 `admin/` 里 `rm -rf node_modules && npm install` 后重新 build 出 dist |
 | 8 | 传图返回 **413** | nginx 默认 `client_max_body_size 1m` | 已在前端 `nginx.conf` 里配了 `10m`。若你改过它，重建 `petmall-web`/`petmall-admin` 镜像 |
 | 9 | 传图返回 **401 未登录**（而不是「图片过大」） | 老问题：Tomcat 在进 Controller 前抛 `MaxUploadSizeExceededException`，异常转发 `/error` 又被登录拦截器拦成 401 | 已修：`application.yml` 里 `servlet.multipart.resolve-lazily: true` + `WebConfig` 放行 `/error`。**别把这两处删了**，容器版同样依赖它 |
 | 10 | AI 对话「卡住很久，然后一次性吐出来」 | SSE 被 nginx 缓冲 | 已在前端 `nginx.conf` 的 `/ai/` 里配了 `proxy_buffering off` + `proxy_read_timeout 300s`。改了别漏 |
-| 11 | 图片 404 | 三种：①容器没挂 `/srv/petmall/upload`；②目录/文件权限让容器内 nginx 用户读不到；③nginx 用了 `alias` | ①检查 compose 里 web/admin 的 volumes；②`curl` 时看权限：目录要 `755`、文件至少 `644`（现在是对的，别 `chown` 成 700）；③**用 `root /srv/petmall` 不用 `alias`** —— 这台 nginx 上 alias 版实测对 `/upload/` 一律 404 |
-| 12 | 刷新 `/product/1` 这类子路由变 404 | Vue Router 是 history 模式，磁盘上没有该文件 | 已在两个 frontend 的 `nginx.conf` 里配 `try_files $uri $uri/ /index.html` |
+| 11 | 图片 404 / 裂图 | ①`.env` 里没填 `ALIYUN_OSS_KEY_ID/SECRET`，上传失败；②库里存的是旧的相对路径 `/upload/xxx.png`；③OSS 上的对象被删 | ①补 AK/SK 后重建 backend；②`select id,image from product where image not like 'http%'` 找出漏改的；③OSS 已配置 `chat/` 前缀 30 天自动过期，会话图过期属预期 |
+| 12 | 刷新 `/product/1` 这类子路由变 404 | Vue Router 是 history 模式，磁盘上没有该文件 | 已在三个前端（web / merchant / admin）的 `nginx.conf` 里配 `try_files $uri $uri/ /index.html` |
 | 13 | 订单/评价时间差 8 小时 | 虚拟机系统时区是 UTC，而 JDBC 写死了 `serverTimezone=Asia/Shanghai` | 已在 compose 给 MySQL 钉了 `--default-time-zone=+08:00`。若你改了 MySQL 时区，两边必须一致 |
 | 14 | 中文变成 `???` | 建库/导入时用了非 utf8mb4 字符集 | compose 已配 `--character-set-server=utf8mb4`；手工导入时加 `--default-character-set=utf8mb4`；已乱码就重新导入一次 |
 | 15 | 改了 `sql/petmall.sql` 但重启动没生效 | 数据卷已存在，`docker-entrypoint-initdb.d` 只在**首次空卷**时执行 | 要么手动导：`docker compose exec -T petmall-mysql mysql -uroot -pyour_mysql_password pet_mall < xxx.sql`；要么清库重来 `docker compose down -v`（**会删掉数据库数据**，先备份！） |
@@ -398,18 +441,21 @@ docker compose exec -T petmall-mysql mysqldump -uroot -pyour_mysql_password --de
 # 恢复
 docker compose exec -T petmall-mysql mysql -uroot -pyour_mysql_password pet_mall < /root/pet_mall-2026-10-17.sql
 
-# 图片目录备份（它就是宿主目录，直接 tar 即可）
-tar -czf /root/upload-$(date +%F).tgz -C /srv/petmall upload
+# 图片不在虚拟机上：商品图全在阿里云 OSS（java-aichenshilin / oss-cn-beijing）
+# 需要备份图就按 OSS 侧做（控制台或 ossutil），虚拟机不需要再 tar 任何图片目录
 ```
 
-`/srv/petmall/upload` 的所有权是 `petmall:petmall`，容器里后端以 root 写入 → 新文件属主会变成 `root:root`。
-读没问题（别人有读权限），但如果你手工做了严格的 `chown/chmod`，注意别把「其他用户可读」抹掉，否则容器里的 nginx 读不到图。
+> 2026-12-29 起 `LocalImageStore` / `SftpImageStore` 已删除，后端只保留 OSS 一种存储；
+> 早期文档里的 `/srv/petmall/upload` 共享目录、native nginx 直出、SFTP 配置均已不再使用。
 
 ---
 
-## 9. 三个可选升级方向（先跑通主线再动）
+## 9. 三个可选升级方向（历史记录：9.1 已废弃、9.3 已完成）
 
-### 9.1 文件服务器在另一台机器（跨机，继续用你调通的 SFTP）
+### 9.1 文件服务器在另一台机器（跨机，SFTP）— ❌ 已废弃
+
+> 2026-12-29 统一到阿里云 OSS 后，`SftpImageStore` 与 `FILE_SFTP_*` 配置已从代码里删除，
+> 下面保留原始写法仅供了解历史，不要再照着配。
 
 把 backend 的这两个环境变量改掉即可，代码不用动：
 
@@ -428,11 +474,15 @@ tar -czf /root/upload-$(date +%F).tgz -C /srv/petmall upload
 
 ### 9.2 真正的「一个域名两个端」
 
-再加一个 edge nginx 容器占 80，按域名分流：`mall.xxx` → `petmall-web:80`、`admin.xxx` → `petmall-admin:80`。
-需要额外改：admin 的 `publicPath`、路由 base、以及两个前端的接口相对路径前缀 —— 属于前端改造，不是本次范围。
-（现在 80 上的 native nginx 只服务 `/upload`，留着当「直接看图的入口」很方便，不用拆。）
+再加一个 edge nginx 容器占 80，按域名分流：`mall.xxx` → `petmall-web:80`、`merchant.xxx` → `petmall-merchant:80`、
+`admin.xxx` → `petmall-admin:80`。需要额外改三端的 `publicPath`、路由 base 与接口相对路径前缀，属于前端改造，
+目前没做（三端仍按 8081 / 8084 / 8083 分端口访问）。
 
-### 9.3 换成对象存储（MinIO / OSS）
+### 9.3 换成对象存储（MinIO / OSS）— ✅ 已完成
+
+> 实际落地用的是**阿里云 OSS**（不是 MinIO）：`OssImageStore` 为唯一实现，
+> 后端返回 `https://<bucket>.<endpoint>/upload/<uuid>.<ext>` 完整 URL。见 `docs/oss-image-store-v1.md`。
+> 下面是当初的预判，保留作背景。
 
 代码里已经有 `ImageStore` 这道缝（`LocalImageStore` / `SftpImageStore` 两个实现），加一个 `S3ImageStore` 就够了。
 `cgr.dev/chainguard/minio:latest` 这台虚拟机上已经有镜像，起个容器就是 S3 兼容服务。
@@ -442,11 +492,11 @@ tar -czf /root/upload-$(date +%F).tgz -C /srv/petmall upload
 
 ## 10. 回滚：退回现在的形态
 
-容器化不影响你现有的开发形态，两套可以并存（Windows 上 8080/8081/8083 那三个进程和虚拟机的容器不冲突）。
+容器化不影响你现有的开发形态，两套可以并存（Windows 上 8080/8081/8082/8083/8084 那几个进程和虚拟机的容器不冲突）。
 
 - 只想停掉容器、回到从前：`docker compose down`（不删卷，随时再 `up -d` 回来）。
 - 想彻底不留痕迹：`docker compose down -v` + `docker rmi` 本项目构建出的镜像。
-- 图片目录 `/srv/petmall/upload` 是宿主的，容器删了它还在 —— 老图永远不会因为这次部署丢。
+- 图片在阿里云 OSS，容器怎么删都不影响图片。
 - 数据库：容器里的库是独立的一份；你 Windows 上的 MySQL 一点没动。真出问题，Windows 那套照样跑。
 
 ---
@@ -455,13 +505,13 @@ tar -czf /root/upload-$(date +%F).tgz -C /srv/petmall upload
 
 | 文件 | 作用 | 你可能需要改它的场景 |
 |---|---|---|
-| `docker-compose.yml` | 编排**六个**服务（四端 + MySQL + Redis）、端口、卷、环境变量、健康检查 | 改端口、加/减服务、开 3306、调 AI 限流上限 |
+| `docker-compose.yml` | 编排**八个**服务（五端 + MySQL + Redis + Milvus）、端口、卷、环境变量、健康检查 | 改端口、加/减服务、开 3306、调 AI 限流上限 |
 | `backend/Dockerfile` | **单阶段**：`FROM eclipse-temurin:8-jre + COPY 本地打好的 jar` | 换 JRE 版本；改 jar 文件名 |
 | `backend/.dockerignore` | 控制 `backend/` 构建上下文 | jar 在根目录，一般不用动 |
-| `frontend/Dockerfile`、`admin/Dockerfile` | **单阶段**：`FROM nginx:1.20.2 + COPY 本地构建的 dist` | 换 nginx 版本 |
+| `frontend/Dockerfile`、`merchant/Dockerfile`、`admin/Dockerfile` | **单阶段**：`FROM nginx:1.20.2 + COPY 本地构建的 dist` | 换 nginx 版本 |
 | `backend/src/main/java/com/petmall/config/CpolarNotifyUpdater.java` | 定时读 cpolar 日志自动更新 `notify_url`（需 compose 挂载 `/var/log/cpolar`） | 换用其它穿透工具时改这里；日志路径可用 `alipay.cpolar-log` 配置 |
-| `frontend/nginx.conf`、`admin/nginx.conf` | 静态资源 + `/upload` 直出 + `/api`(+/ai) 转发 | 改上传大小限制、加新的后端路径；**后台 nginx 的 `/ai/` 是给管理员用量页用的，别删** |
-| `frontend/.dockerignore`、`admin/.dockerignore` | 滤掉 `node_modules/`；**dist 必须保留**（它是构建产物） | 一般不用动 |
+| `frontend/nginx.conf`、`merchant/nginx.conf`、`admin/nginx.conf` | 静态资源 + `/api`(+/ai) 转发，图片走 OSS 完整 URL | 改上传大小限制（商家传图要 10m）、加新的后端路径；**后台 nginx 的 `/ai/` 是给管理员用量页用的，别删** |
+| `frontend/.dockerignore`、`merchant/.dockerignore`、`admin/.dockerignore` | 滤掉 `node_modules/`；**dist 必须保留**（它是构建产物） | 一般不用动 |
 | `ai-service/Dockerfile` | python 依赖 + uvicorn 启动（唯一仍在容器里装依赖的服务） | pip 换源 |
 | `ai-service/.dockerignore` | 滤掉 `.env`（密钥不进镜像）、`data/` | 一般不用动 |
 | `ai-service/requirements.txt` | 含 `redis>=5.0`（AI 限流用）；**改了必须重建镜像** | 加 Python 依赖 |
@@ -547,10 +597,10 @@ tar -czf /root/upload-$(date +%F).tgz -C /srv/petmall upload
 
 | 用途 | 地址 |
 |---|---|
-| 商城端 | `http://<SERVER_IP>:8081` |
-| 后台/商家端 | `http://<SERVER_IP>:8083` |
+| 商城端（买家） | `http://<SERVER_IP>:8081` |
+| 商家中心（商家） | `http://<SERVER_IP>:8084` |
+| 后台管理（管理员） | `http://<SERVER_IP>:8083` |
 | 后端 API | `http://<SERVER_IP>:8080/api/...` |
 | AI 导购健康检查 | `http://<SERVER_IP>:8082/health` |
-| 直接看某张图（native nginx） | `http://<SERVER_IP>/upload/<uuid>.png` |
-| 直接看某张图（容器） | `http://<SERVER_IP>:8081/upload/<uuid>.png` |
-| 种子账号 | admin/admin123（管理员）、merchant1/merchant123（商家）、user1~user5/petmallDemo2026 |
+| 商品图 | `https://java-aichenshilin.oss-cn-beijing.aliyuncs.com/upload/<uuid>.png`（OSS 直链） |
+| 种子账号 | admin/admin123（管理员，:8083）、merchant1/123456（商家，:8084）、123456 等普通用户（商城） |
