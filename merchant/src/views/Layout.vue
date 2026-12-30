@@ -30,6 +30,10 @@
     <el-container>
       <el-header class="header">
         <div class="header-right">
+          <!-- 站内信：铃铛红点 = 站内信未读 + 公告未读，30s 轮询（不做 WebSocket，见 docs/in-site-notification-v1.md §10） -->
+          <el-badge :value="unreadCount" :hidden="!unreadCount" :max="99" class="notify-badge">
+            <el-button type="text" icon="el-icon-bell" @click="$router.push('/notifications')">消息</el-button>
+          </el-badge>
           <span>欢迎，{{ userInfo?.username }}</span>
           <el-button type="text" @click="showPasswordDialog = true">修改密码</el-button>
           <el-button type="text" @click="handleLogout">退出</el-button>
@@ -103,6 +107,8 @@ export default {
     return {
       showPasswordDialog: false,
       passwordLoading: false,
+      unreadCount: 0,
+      unreadTimer: null,
       passwordForm: {
         oldPassword: '',
         newPassword: '',
@@ -136,8 +142,28 @@ export default {
     if (!this.userInfo && this.$store.state.user.token) {
       this.$store.dispatch('getUserInfo')
     }
+    this.loadUnread()
+    this.unreadTimer = setInterval(this.loadUnread, 30000)
+  },
+  beforeDestroy() {
+    if (this.unreadTimer) {
+      clearInterval(this.unreadTimer)
+      this.unreadTimer = null
+    }
   },
   methods: {
+    /** 红点 = 站内信未读 + 公告未读（商家侧同时会收到公告） */
+    async loadUnread() {
+      try {
+        const [n, a] = await Promise.all([
+          api.get('/notification/unread-count'),
+          api.get('/announcement/unread-count')
+        ])
+        this.unreadCount = (n.data?.unread || 0) + (a.data?.unread || 0)
+      } catch (e) {
+        // 轮询失败静默，下一轮再试
+      }
+    },
     handleLogout() {
       this.$store.dispatch('logout')
       this.$router.push('/login')

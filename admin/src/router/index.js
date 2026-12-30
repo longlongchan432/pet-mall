@@ -66,6 +66,16 @@ const routes = [
         path: 'admin/seckill-ops',
         name: 'AdminSeckillOps',
         component: () => import('../views/admin/SeckillOps.vue')
+      },
+      {
+        path: 'admin/announcements',
+        name: 'AdminAnnouncements',
+        component: () => import('../views/admin/AnnouncementManage.vue')
+      },
+      {
+        path: 'notifications',
+        name: 'Notifications',
+        component: () => import('../views/Notifications.vue')
       }
     ]
   }

@@ -41,6 +41,11 @@ const routes = [
         path: 'merchant/orders',
         name: 'MerchantOrders',
         component: () => import('../views/merchant/OrderList.vue')
+      },
+      {
+        path: 'notifications',
+        name: 'Notifications',
+        component: () => import('../views/Notifications.vue')
       }
     ]
   }
