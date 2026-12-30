@@ -1,0 +1,163 @@
+/*
+ * 渐变主题（参考 vue-admin-beautiful 的紫蓝渐变风格）
+ * 只覆盖视觉：主色、圆角、阴影、侧栏与登录页；不改任何组件逻辑。
+ * 引入顺序：element-ui 样式 → common.css → 本文件（必须最后，才能覆盖默认蓝）。
+ */
+:root {
+  --pm-primary: #5b54f5;
+  --pm-primary-light: #7a73ff;
+  --pm-primary-dark: #4338ca;
+  --pm-primary-soft: #efeeff;
+  --pm-page-bg: #f4f5fb;
+  --pm-card-radius: 14px;
+  --pm-card-shadow: 0 6px 18px rgba(80, 70, 229, 0.10);
+  --pm-border: #eceefb;
+  --pm-sidebar-gradient: linear-gradient(180deg, #6a5af9 0%, #3d3bf3 55%, #2b2bd6 100%);
+}
+
+body {
+  background: var(--pm-page-bg);
+}
+
+/* ── 按钮 ─────────────────────────────────────────────── */
+.el-button--primary {
+  background: var(--pm-primary);
+  border-color: var(--pm-primary);
+}
+.el-button--primary:hover,
+.el-button--primary:focus {
+  background: var(--pm-primary-light);
+  border-color: var(--pm-primary-light);
+}
+.el-button--primary:active {
+  background: var(--pm-primary-dark);
+  border-color: var(--pm-primary-dark);
+}
+.el-button--primary.is-plain {
+  color: var(--pm-primary);
+  background: var(--pm-primary-soft);
+  border-color: #cfcaff;
+}
+.el-button--primary.is-plain:hover,
+.el-button--primary.is-plain:focus {
+  background: var(--pm-primary);
+  border-color: var(--pm-primary);
+  color: #fff;
+}
+.el-button--text { color: var(--pm-primary); }
+.el-button--text:hover, .el-button--text:focus { color: var(--pm-primary-light); }
+.el-button--default:hover, .el-button--default:focus {
+  color: var(--pm-primary);
+  border-color: #cfcaff;
+  background: #f8f7ff;
+}
+
+/* ── 输入类 ───────────────────────────────────────────── */
+.el-input__inner:hover,
+.el-textarea__inner:hover { border-color: #c9c4ff; }
+.el-input__inner:focus,
+.el-textarea__inner:focus { border-color: var(--pm-primary); }
+.el-select .el-input.is-focus .el-input__inner,
+.el-select .el-input__inner:focus { border-color: var(--pm-primary); }
+.el-select-dropdown__item.selected { color: var(--pm-primary); font-weight: 600; }
+.el-input-number__increase:hover, .el-input-number__decrease:hover { color: var(--pm-primary); }
+
+/* ── 勾选 / 单选 / 开关 ───────────────────────────────── */
+.el-checkbox__input.is-checked .el-checkbox__inner,
+.el-checkbox__input.is-indeterminate .el-checkbox__inner {
+  background-color: var(--pm-primary);
+  border-color: var(--pm-primary);
+}
+.el-checkbox__input.is-checked + .el-checkbox__label { color: var(--pm-primary); }
+.el-radio__input.is-checked .el-radio__inner {
+  background: var(--pm-primary);
+  border-color: var(--pm-primary);
+}
+.el-radio__input.is-checked + .el-radio__label { color: var(--pm-primary); }
+.el-switch.is-checked .el-switch__core {
+  background-color: var(--pm-primary);
+  border-color: var(--pm-primary);
+}
+
+/* ── 分页 / 标签页 / 下拉 ─────────────────────────────── */
+.el-pagination.is-background .el-pager li:not(.disabled).active {
+  background-color: var(--pm-primary);
+  color: #fff;
+}
+.el-pagination.is-background .el-pager li:not(.disabled):hover { color: var(--pm-primary); }
+.el-pager li.active, .el-pager li:hover { color: var(--pm-primary); }
+.el-tabs__item:hover { color: var(--pm-primary); }
+.el-tabs__item.is-active { color: var(--pm-primary); }
+.el-tabs__active-bar { background-color: var(--pm-primary); }
+.el-dropdown-menu__item:hover { background: var(--pm-primary-soft); color: var(--pm-primary); }
+.el-dropdown-menu__item:focus { background: var(--pm-primary-soft); color: var(--pm-primary); }
+
+/* ── 表格 ─────────────────────────────────────────────── */
+.el-table th.el-table__cell {
+  background: #fafbff;
+  color: #6b6f8a;
+  font-weight: 600;
+}
+.el-table--enable-row-hover .el-table__body tr:hover > td.el-table__cell {
+  background: #f7f7ff;
+}
+.el-table {
+  border-radius: 10px;
+}
+.el-table::before { display: none; }
+
+/* ── 弹窗 / 卡片 / 加载 ───────────────────────────────── */
+.el-dialog {
+  border-radius: var(--pm-card-radius);
+  box-shadow: 0 18px 48px rgba(35, 30, 110, .18);
+}
+.el-dialog__header {
+  font-weight: 600;
+  border-bottom: 1px solid var(--pm-border);
+  padding-bottom: 14px;
+}
+.el-card {
+  border: 0;
+  border-radius: var(--pm-card-radius);
+  box-shadow: var(--pm-card-shadow);
+}
+.el-loading-spinner .path { stroke: var(--pm-primary); }
+.el-loading-spinner .el-loading-text { color: var(--pm-primary); }
+
+/* ── 日期选择 ─────────────────────────────────────────── */
+.el-date-table td.current:not(.disabled) span,
+.el-date-table td.today span { color: var(--pm-primary); }
+.el-date-table td.current:not(.disabled) span {
+  background: var(--pm-primary);
+  color: #fff;
+}
+.el-picker-panel__shortcut:hover { color: var(--pm-primary); }
+
+/* ── 通知 / 消息 ──────────────────────────────────────── */
+.el-message--success .el-message__icon { color: #19b47d; }
+.el-badge__content { background-color: #ff6a88; border: 0; }
+
+/* ── 登录页 ───────────────────────────────────────────── */
+.pm-login-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #6a5af9 0%, #4b45e8 45%, #2b2bd6 100%);
+}
+.pm-login-card {
+  width: 440px;
+  background: #fff;
+  border-radius: 18px;
+  padding: 40px;
+  box-shadow: 0 24px 60px rgba(20, 16, 90, .35);
+}
+.pm-login-card h2 {
+  text-align: center;
+  margin: 0 0 26px;
+  font-size: 22px;
+  background: linear-gradient(90deg, #5b54f5, #8b7bff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}

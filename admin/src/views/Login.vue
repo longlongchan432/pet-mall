@@ -1,6 +1,6 @@
 <template>
-  <div class="login">
-    <div class="login-container">
+  <div class="login pm-login-page">
+    <div class="login-container pm-login-card">
       <h2>后台管理系统</h2>
       <el-form :model="form" :rules="rules" ref="loginForm" label-width="80px">
         <el-form-item label="用户名" prop="username">
@@ -63,31 +63,15 @@ export default {
 </script>
 
 <style scoped>
-.login {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-}
-
-.login-container {
-  background: #fff;
-  padding: 40px;
-  border-radius: 8px;
-  box-shadow: 0 2px 12px rgba(0,0,0,.1);
-  width: 440px;
-}
-
+/* 背景与卡片样式在 assets/css/theme-gradient.css 的 .pm-login-page / .pm-login-card 里 */
 .login-container h2 {
   text-align: center;
   margin-bottom: 24px;
-  color: #409EFF;
 }
 
 .tip {
   text-align: center;
-  color: #909399;
+  color: #8a90a8;
   font-size: 13px;
 }
 </style>

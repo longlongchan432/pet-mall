@@ -5,9 +5,7 @@
       <el-menu
         :default-active="activeMenu"
         router
-        background-color="#304156"
-        text-color="#bfcbd9"
-        active-text-color="#409EFF"
+        class="side-menu"
       >
         <el-menu-item index="/merchant/dashboard">
           <i class="el-icon-data-line"></i>
@@ -206,11 +204,56 @@ export default {
 }
 
 .sidebar {
-  background-color: #304156;
+  background: linear-gradient(180deg, #6a5af9 0%, #3d3bf3 55%, #2b2bd6 100%);
   height: 100vh;
   position: fixed;
   left: 0;
   top: 0;
+  box-shadow: 4px 0 18px rgba(43, 43, 214, .18);
+  z-index: 10;
+}
+
+/* 渐变侧栏里的菜单：透明底 + 半透明白字，选中项做成胶囊 */
+.sidebar ::v-deep .side-menu {
+  background: transparent;
+  border-right: 0;
+  padding: 6px 8px;
+}
+.sidebar ::v-deep .side-menu .el-menu-item,
+.sidebar ::v-deep .side-menu .el-submenu__title {
+  color: rgba(255, 255, 255, .82);
+  border-radius: 8px;
+  margin: 2px 0;
+}
+.sidebar ::v-deep .side-menu .el-menu-item i,
+.sidebar ::v-deep .side-menu .el-submenu__title i {
+  color: rgba(255, 255, 255, .72);
+}
+.sidebar ::v-deep .side-menu .el-menu-item:hover,
+.sidebar ::v-deep .side-menu .el-submenu__title:hover {
+  background: rgba(255, 255, 255, .12) !important;
+  color: #fff;
+}
+.sidebar ::v-deep .side-menu .el-menu-item.is-active {
+  background: rgba(255, 255, 255, .20) !important;
+  color: #fff;
+  font-weight: 600;
+}
+.sidebar ::v-deep .side-menu .el-menu-item.is-active i {
+  color: #fff;
+}
+.sidebar ::v-deep .side-menu .el-menu--inline {
+  background: rgba(0, 0, 0, .16) !important;
+  border-radius: 10px;
+  margin: 2px 0 4px;
+  padding: 4px 0;
+}
+.sidebar ::v-deep .side-menu .el-menu--inline .el-menu-item {
+  color: rgba(255, 255, 255, .88);
+  min-width: 0;
+}
+.sidebar ::v-deep .side-menu .el-menu--inline .el-menu-item.is-active {
+  background: rgba(255, 255, 255, .18) !important;
 }
 
 .logo {
@@ -219,15 +262,18 @@ export default {
   text-align: center;
   color: #fff;
   font-size: 20px;
-  font-weight: bold;
-  background-color: #2b3a4a;
+  font-weight: 700;
+  letter-spacing: 1px;
+  background-color: transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, .14);
 }
 
 .header {
   background: #fff;
-  box-shadow: 0 2px 4px rgba(0,0,0,.1);
+  box-shadow: 0 2px 12px rgba(80, 70, 229, .08);
   line-height: 60px;
   margin-left: 200px;
+  border-bottom: 1px solid var(--pm-border);
 }
 
 .header-right {
@@ -243,7 +289,7 @@ export default {
 
 .main-content {
   margin-left: 200px;
-  background: #f5f5f5;
+  background: var(--pm-page-bg);
   min-height: calc(100vh - 60px);
 }
 </style>

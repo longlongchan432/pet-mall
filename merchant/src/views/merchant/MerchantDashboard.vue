@@ -146,18 +146,20 @@ export default {
 <style scoped>
 .stat-card {
   background: #fff;
-  border-radius: 8px;
+  border-radius: var(--pm-card-radius, 14px);
+  border: 1px solid var(--pm-border, #eceefb);
   padding: 20px;
   text-align: center;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--pm-card-shadow, 0 6px 18px rgba(80,70,229,.10));
 }
-.stat-label { color: #909399; font-size: 14px; margin-bottom: 8px; }
-.stat-value { color: #303133; font-size: 28px; font-weight: bold; }
+.stat-label { color: #8a90a8; font-size: 14px; margin-bottom: 8px; }
+.stat-value { color: #222c3c; font-size: 28px; font-weight: 700; }
 .chart-card {
   background: #fff;
-  border-radius: 8px;
+  border-radius: var(--pm-card-radius, 14px);
+  border: 1px solid var(--pm-border, #eceefb);
   padding: 16px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--pm-card-shadow, 0 6px 18px rgba(80,70,229,.10));
 }
-.chart-title { font-size: 15px; font-weight: 600; margin-bottom: 12px; color: #303133; }
+.chart-title { font-size: 15px; font-weight: 600; margin-bottom: 12px; color: #222c3c; }
 </style>

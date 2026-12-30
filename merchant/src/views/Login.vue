@@ -1,6 +1,6 @@
 <template>
-  <div class="login">
-    <div class="login-container">
+  <div class="login pm-login-page">
+    <div class="login-container pm-login-card">
       <h2>宠旅驿站 · 商家中心</h2>
       <el-tabs v-model="activeTab" type="border-card">
         <el-tab-pane label="账号密码" name="password">
@@ -151,28 +151,12 @@ export default {
 </script>
 
 <style scoped>
-.login {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-}
-
-.login-container {
-  background: #fff;
-  padding: 40px;
-  border-radius: 8px;
-  box-shadow: 0 2px 12px rgba(0,0,0,.1);
-  width: 440px;
-}
-
+/* 背景与卡片样式在 assets/css/theme-gradient.css 的 .pm-login-page / .pm-login-card 里 */
 .login-container h2 {
   text-align: center;
   margin-bottom: 24px;
-  color: #409EFF;
 }
 
 .phone-switch { text-align: center; margin-top: 4px; }
-.phone-switch a { color: #409EFF; cursor: pointer; font-size: 13px; }
+.phone-switch a { color: #5b54f5; cursor: pointer; font-size: 13px; }
 </style>
