@@ -25,4 +25,10 @@ public interface LogisticsService {
 
     /** 定时任务：把 node_time<=now 的待发生节点推进为已发生，返回推进条数。 */
     int advanceTraces();
+
+    /**
+     * 延时消息驱动的单节点推进：把 orderId 运单的第 seq 个节点置为已发生，
+     * 并投递下一个节点的定时消息；末节点则签收并发「已签收」通知。重复消息/已签收运单直接跳过。
+     */
+    void advanceNode(Long orderId, int seq);
 }

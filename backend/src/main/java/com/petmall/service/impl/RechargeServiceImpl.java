@@ -43,6 +43,8 @@ public class RechargeServiceImpl implements RechargeService {
     @Autowired private AlipayGateway alipayGateway;
     @Autowired private AlipayProperties alipayProperties;
     @Autowired private com.petmall.service.NotifyService notifyService;
+    /** 延时任务生产端（docs/TODO.md 第 7 项）：充值查单补偿改退避定时消息 */
+    @Autowired private com.petmall.task.TaskProducer taskProducer;
 
     @Value("${recharge.max-amount:5000}")
     private BigDecimal maxAmount;
@@ -64,6 +66,11 @@ public class RechargeServiceImpl implements RechargeService {
         record.setStatus(0);          // 待支付
         record.setCreateTime(new Date());
         rechargeMapper.insert(record);
+        // 查单补偿链启动（docs/TODO.md 第 7 项）：30s 后第一条，之后 1m/2m/5m/10m 退避。
+        // 此前充值单只有前端轮询 queryStatus 一条核对路径，定时消息让"付了钱没到账"能被主动补齐
+        taskProducer.send(com.petmall.task.TaskEvent.of(
+                        com.petmall.task.TaskType.RECHARGE_RECONCILE, record.getId(), 0),
+                com.petmall.task.ReconcileBackoff.SECONDS[0]);
         return record.getRechargeNo();
     }
 
@@ -144,7 +151,13 @@ public class RechargeServiceImpl implements RechargeService {
         return data;
     }
 
+    /**
+     * 扫表兜底（docs/TODO.md 第 7 项，10 分钟一次）：快路径是充值单创建后投的退避定时消息，
+     * 这里只补消息链路失败的场景。此前这个方法没有任何调度入口，等于充值查单补偿只在
+     * 前端轮询 queryStatus 时被动发生——顺带把它真正接上定时。
+     */
     @Override
+    @Scheduled(initialDelay = 40_000L, fixedDelayString = "${recharge.reconcile-scan-ms:600000}")
     public int reconcilePendingRecharges() {
         if (!alipayProperties.isReady()) return 0;
         Date since = new Date(System.currentTimeMillis() - 2 * 60 * 60 * 1000L);
@@ -154,6 +167,32 @@ public class RechargeServiceImpl implements RechargeService {
             if (syncFromAlipay(r.getRechargeNo())) synced++;
         }
         return synced;
+    }
+
+    /**
+     * 支付宝充值查单补偿链的消费端逻辑：回源查这笔充值单，status 仍是待支付(0)就向支付宝查单，
+     * 到账/转异常(3)即终止；仍未支付且退避链没跑完，就投下一条定时消息。
+     */
+    @Override
+    public void reconcileRecharge(Long recordId, int step) {
+        if (!alipayProperties.isReady()) {
+            return;
+        }
+        RechargeRecord record = rechargeMapper.selectById(recordId);
+        if (record == null || !Integer.valueOf(0).equals(record.getStatus())) {
+            return; // 已到账/已转异常/脏数据，链终止
+        }
+        syncFromAlipay(record.getRechargeNo());
+        RechargeRecord fresh = rechargeMapper.selectById(recordId);
+        if (fresh == null || !Integer.valueOf(0).equals(fresh.getStatus())) {
+            return; // 这次查到了（或已转异常），链终止
+        }
+        if (step + 1 < com.petmall.task.ReconcileBackoff.length()) {
+            taskProducer.send(com.petmall.task.TaskEvent.of(
+                            com.petmall.task.TaskType.RECHARGE_RECONCILE, recordId, step + 1),
+                    com.petmall.task.ReconcileBackoff.SECONDS[step + 1]);
+        }
+        // 链跑完仍未支付：不再自投，交给 10 分钟一次的扫表兜底
     }
 
     /** 向支付宝查单并走同一套确认逻辑（和订单支付一致）。 */

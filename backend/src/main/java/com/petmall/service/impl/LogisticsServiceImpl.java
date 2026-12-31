@@ -38,6 +38,8 @@ public class LogisticsServiceImpl implements LogisticsService {
 
     @Autowired private LogisticsMapper mapper;
     @Autowired private com.petmall.service.NotifyService notifyService;
+    /** 延时任务生产端（docs/TODO.md 第 7 项）：节点推进改逐节点定时消息，扫表降频兜底 */
+    @Autowired private com.petmall.task.TaskProducer taskProducer;
 
     @Override
     public String validateTrackingNo(String companyCode, String trackingNo) {
@@ -135,6 +137,11 @@ public class LogisticsServiceImpl implements LogisticsService {
             t.setStatus(i == 0 ? 1 : 0);
             mapper.insertTrace(t);
         }
+        // 节点推进改定时消息链（docs/TODO.md 第 7 项）：投第 1 跳，消费端推进后逐跳自投；
+        // 消息断了由降频扫表（每小时）兜底，轨迹的 node_time 早已预置，扫表能原样补齐
+        taskProducer.send(com.petmall.task.TaskEvent.of(
+                        com.petmall.task.TaskType.LOGISTICS_ADVANCE, orderId, 1),
+                OFFSETS[1] * 3600L);
         log.info("物流运单已创建 orderId={} company={} no={} 预计送达={}",
                  orderId, company[0], trackingNo, fmt.format(rec.getEstDelivery()));
     }
@@ -176,8 +183,36 @@ public class LogisticsServiceImpl implements LogisticsService {
         log.info("物流签收 orderId={} no={}", orderId, rec.getTrackingNo());
     }
 
+    /**
+     * 定时消息驱动的单节点推进（docs/TODO.md 第 7 项的物流链消费端逻辑）。
+     *
+     * <p>回源查最新状态再动作：运单已签收（用户提前确认收货）或节点已被扫表兜底推进过，
+     * 条件更新返回 0 行，直接终止本条链——重复消息不会重复签收、不会重复发通知。
+     */
     @Override
-    @Scheduled(initialDelay = 60_000L, fixedDelay = 30 * 60_000L)
+    public void advanceNode(Long orderId, int seq) {
+        LogisticsRecord rec = mapper.selectByOrderId(orderId);
+        if (rec == null || Integer.valueOf(1).equals(rec.getStatus())
+                || seq < 0 || seq >= OFFSETS.length) {
+            return; // 无运单 / 已签收 / 脏步号，链终止
+        }
+        if (mapper.advanceTrace(rec.getId(), seq, new Date()) == 0) {
+            return; // 重复消息或已被扫表推进过，后一条由首次成功的那轮负责投递
+        }
+        if (seq >= OFFSETS.length - 1) {
+            mapper.signRecord(orderId);
+            notifyService.publish(com.petmall.notify.NotifyType.ORDER_SIGNED, "order", orderId);
+            log.info("物流签收（定时消息）orderId={} no={}", orderId, rec.getTrackingNo());
+            return;
+        }
+        taskProducer.send(com.petmall.task.TaskEvent.of(
+                        com.petmall.task.TaskType.LOGISTICS_ADVANCE, orderId, seq + 1),
+                (OFFSETS[seq + 1] - OFFSETS[seq]) * 3600L);
+    }
+
+    /** 扫表兜底（已降为 1 小时一次，docs/TODO.md 第 7 项）：快路径是逐节点定时消息，这里补消息断链的场景。 */
+    @Override
+    @Scheduled(initialDelay = 60_000L, fixedDelayString = "${logistics.advance-scan-ms:3600000}")
     public int advanceTraces() {
         Date now = new Date();
         // 必须先查：advanceTraces 一执行，status 就被改成 1，再也分不清哪些是本次签收的

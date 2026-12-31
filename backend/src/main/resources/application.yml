@@ -101,7 +101,7 @@ aliyun:
 # 订单配置
 order:
   pay:
-    timeout-minutes: 30 # 待支付订单超时自动取消并回补库存（每 60s 扫描一次）
+    timeout-minutes: 30 # 待支付订单超时自动取消并回补库存（下单投定时消息，10 分钟扫表兜底）
 
 # RAG 知识库增量索引事件（docs/rag-event-index-v1.md）
 # 商品/评价变更 → RocketMQ → 后端消费 → 调 AI 的 /api/rag/index 只重建该商品
@@ -130,6 +130,18 @@ petmall:
     send-timeout-ms: 3000
     # AI 服务写站内信（额度提醒）用的内部密钥；为空时只放行内网来源
     internal-token: ${NOTIFY_INTERNAL_TOKEN:}
+  # 延时任务（docs/TODO.md 第 7 项）：超时取消/查单补偿/物流推进的定时消息链路。
+  # 碰资金/库存，所以独立 topic/group（不和站内信混：一边失败重试会拖累另一边），
+  # 且三个扫表兜底只降频不删除（order.pay.fallback-scan-ms / alipay.reconcile-scan-ms /
+  # recharge.reconcile-scan-ms 默认 10 分钟，logistics.advance-scan-ms 默认 1 小时）
+  task:
+    enabled: ${TASK_MQ_ENABLED:true}
+    name-server: ${ROCKETMQ_NAME_SERVER:192.168.100.129:9876;192.168.100.132:9876}
+    topic: PETMALL_TASK
+    producer-group: petmall-task-producer
+    consumer-group: petmall-task-consumer
+    reconnect-ms: 60000
+    send-timeout-ms: 3000
 
 # 图片存储：统一走阿里云 OSS（2026-12-29 起唯一实现，local/sftp 已删除）
 # 没有凭据时只影响「上传」这一个动作：启动照常、浏览/下单不受影响，点上传会返回明确提示

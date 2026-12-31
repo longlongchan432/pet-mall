@@ -33,6 +33,15 @@ public interface OrderService {
 
     /** 主动向支付宝查一单并同步状态；查不到/未支付静默跳过，返回是否确认入账。 */
     boolean syncAlipayPayment(String orderNo);
+
+    /**
+     * 取消一笔超时未支付订单（回补库存、关支付宝单、通知买家），条件更新幂等。
+     * 由延时消息消费端和降频扫表兜底共用；返回是否真正取消了这笔单。
+     */
+    boolean cancelTimeoutOrder(Long orderId);
+
+    /** 支付宝订单查单补偿链：查这笔支付单，仍未支付则投下一条退避消息（step=第几次，0 起）。 */
+    void reconcileAlipayOrder(Long paymentId, int step);
 }
 
 

@@ -18,4 +18,7 @@ public interface RechargeService {
 
     /** 定时查单补偿：扫描待支付充值单，主动核对支付宝。 */
     int reconcilePendingRecharges();
+
+    /** 支付宝充值查单补偿链：查这笔充值单，仍未支付则投下一条退避消息（step=第几次，0 起）。 */
+    void reconcileRecharge(Long recordId, int step);
 }

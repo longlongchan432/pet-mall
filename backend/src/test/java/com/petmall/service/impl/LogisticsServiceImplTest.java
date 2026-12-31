@@ -20,6 +20,8 @@ import static org.mockito.Mockito.*;
 /** 模拟物流系统单测（docs/logistics-v1.md）。 */
 class LogisticsServiceImplTest {
     @Mock private LogisticsMapper mapper;
+    @Mock private com.petmall.service.NotifyService notifyService;
+    @Mock private com.petmall.task.TaskProducer taskProducer;
     @InjectMocks private LogisticsServiceImpl service;
 
     @BeforeEach
@@ -102,5 +104,80 @@ class LogisticsServiceImplTest {
     @Test
     void companies_containsSeven() {
         assertEquals(7, service.companies().size(), "应有7家物流公司");
+    }
+
+    // ---- 定时消息节点推进链（docs/TODO.md 第 7 项） ----
+
+    @Test
+    void createRecord_schedulesFirstNodeMessage() {
+        when(mapper.selectByOrderId(1L)).thenReturn(null);
+        service.createRecord(1L, "SF", "123456789012");
+
+        org.mockito.ArgumentCaptor<com.petmall.task.TaskEvent> ev =
+                org.mockito.ArgumentCaptor.forClass(com.petmall.task.TaskEvent.class);
+        verify(taskProducer).send(ev.capture(), eq(6 * 3600L));   // 第 1 跳在发货后 6 小时
+        assertEquals("LOGISTICS_ADVANCE", ev.getValue().getType());
+        assertEquals(1L, ev.getValue().getBizId());
+        assertEquals(1, ev.getValue().getStep());
+    }
+
+    @Test
+    void advanceNode_midNode_advancesAndSchedulesNext() {
+        LogisticsRecord rec = new LogisticsRecord();
+        rec.setId(10L); rec.setOrderId(1L); rec.setStatus(0);
+        when(mapper.selectByOrderId(1L)).thenReturn(rec);
+        when(mapper.advanceTrace(eq(10L), eq(1), any(Date.class))).thenReturn(1);
+
+        service.advanceNode(1L, 1);
+
+        // 下一跳（第 2 节点）延时 = 24h - 6h = 18h
+        org.mockito.ArgumentCaptor<com.petmall.task.TaskEvent> ev =
+                org.mockito.ArgumentCaptor.forClass(com.petmall.task.TaskEvent.class);
+        verify(taskProducer).send(ev.capture(), eq(18 * 3600L));
+        assertEquals(2, ev.getValue().getStep());
+        verify(mapper, never()).signRecord(anyLong());
+        verify(notifyService, never()).publish(any(), anyString(), anyLong());
+    }
+
+    @Test
+    void advanceNode_finalNode_signsAndNotifies() {
+        LogisticsRecord rec = new LogisticsRecord();
+        rec.setId(10L); rec.setOrderId(1L); rec.setStatus(0);
+        when(mapper.selectByOrderId(1L)).thenReturn(rec);
+        when(mapper.advanceTrace(eq(10L), eq(4), any(Date.class))).thenReturn(1);
+
+        service.advanceNode(1L, 4);
+
+        verify(mapper).signRecord(1L);
+        verify(notifyService).publish(com.petmall.notify.NotifyType.ORDER_SIGNED, "order", 1L);
+        verify(taskProducer, never()).send(any(), anyLong());
+    }
+
+    @Test
+    void advanceNode_duplicateMessage_stopsQuietly() {
+        // 消息重投或扫表已推进过：条件更新 0 行 → 不重复签收、不重复发通知、不再投下一条
+        LogisticsRecord rec = new LogisticsRecord();
+        rec.setId(10L); rec.setOrderId(1L); rec.setStatus(0);
+        when(mapper.selectByOrderId(1L)).thenReturn(rec);
+        when(mapper.advanceTrace(eq(10L), eq(2), any(Date.class))).thenReturn(0);
+
+        service.advanceNode(1L, 2);
+
+        verify(mapper, never()).signRecord(anyLong());
+        verify(notifyService, never()).publish(any(), anyString(), anyLong());
+        verify(taskProducer, never()).send(any(), anyLong());
+    }
+
+    @Test
+    void advanceNode_alreadySignedRecord_skips() {
+        // 用户提前确认收货（signOnReceive）后，迟到的定时消息直接跳过
+        LogisticsRecord rec = new LogisticsRecord();
+        rec.setId(10L); rec.setOrderId(1L); rec.setStatus(1);
+        when(mapper.selectByOrderId(1L)).thenReturn(rec);
+
+        service.advanceNode(1L, 3);
+
+        verify(mapper, never()).advanceTrace(anyLong(), anyInt(), any(Date.class));
+        verify(notifyService, never()).publish(any(), anyString(), anyLong());
     }
 }

@@ -77,19 +77,40 @@
 - [x] 评价侧端到端：已完成订单提交评价（自动审核发布）→ 8 秒内 `doc_id=r-186` 进 Milvus、检索 0.7854；
       管理员删除 → 8 秒内该 doc_id 消失（测完已清理，不留测试评价）
 
-## 7. 定时扫表 → RocketMQ 延时消息（三条链路） — 📋 待开始（2026-12-29）
+## 7. 定时扫表 → RocketMQ 延时消息（三条链路） — ✅ 完成（2026-12-31）
 
 > 只在第 6 项跑通、RocketMQ 接入链路稳定之后再动；这三条都碰资金/库存，**扫表兜底不能删，只能降频**。
+>
+> 实现：新增 `com.petmall.task` 包（`TaskProducer`/`TaskConsumer`/`TaskEvent`，
+> 独立 topic `PETMALL_TASK` + group `petmall-task-consumer`，复用 2 主 2 从集群与
+> NotifyProducer 同款"启动失败不抛、发送失败只 WARN、定时重连"骨架）。
+> 刻意与站内信 `PETMALL_NOTIFY` 分开：这里碰资金/库存，一边失败重试不能拖累另一边。
 
-- [ ] **订单超时取消**：`OrderServiceImpl#cancelTimeoutOrders`（每 60s 扫 `status=0` 且超 30 分钟）
-      → 下单后投 30min 延时消息，消费端复用现成的 `cancelIfUnpaid`（条件更新，幂等已在）
-- [ ] **支付/充值查单补偿**：`OrderServiceImpl#reconcilePendingAlipayOrders`（每 30s 扫最近 2 小时）、
-      `RechargeServiceImpl#reconcilePendingRecharges` → 支付单创建后投 30s/1m/2m/5m/10m 退避重试
-- [ ] **物流 5 节点推进**：`LogisticsServiceImpl#advanceTraces`（每 30min 一条全局 UPDATE）
-      → 发货建单时投 5 条定时消息，逐节点推进并投下一条
-- [ ] 三条各自的扫表任务降频（如 30min/10min）作为消息丢失的最终兜底
-- [ ] 队列积压 / 消费失败 / 延时精度（误差 < 5s）三项验收
-- [ ] 明确不做：评价审核（纯 CPU 规则、毫秒级，异步化只会多一个"审核中"状态）、
+- [x] **订单超时取消**：`OrderServiceImpl#cancelTimeoutOrders`（每 60s 扫 `status=0` 且超 30 分钟）
+      → 下单后投 30min 延时消息，消费端复用现成的 `cancelIfUnpaid`（条件更新，幂等已在）；
+      单条取消逻辑抽成 `cancelTimeoutOrder(orderId)`，消息与扫表共用（2026-12-31 实测：
+      临时超时 2 分钟，订单 739/740/741 均在创建 +120s 整被消息取消（扫表已降为 10 分钟，
+      不可能是扫表干的），库存回补、`ORDER_TIMEOUT_CANCELLED` 通知落库）
+- [x] **支付/充值查单补偿**：`OrderServiceImpl#reconcilePendingAlipayOrders`（每 30s 扫最近 2 小时）、
+      `RechargeServiceImpl#reconcilePendingRecharges` → 支付单创建后投 30s/1m/2m/5m/10m 退避重试；
+      消费端回源查支付单/充值单最新状态，已支付/已取消/已转异常即终止链条（2026-12-31 实测：
+      充值单 50 的链 step0→3 在 +30/60/120/300s 准点触发（误差 <1s）；
+      支付单 121 的链在 step2 发现订单已被超时取消，正确终止）
+- [x] **物流 5 节点推进**：`LogisticsServiceImpl#advanceTraces`（每 30min 一条全局 UPDATE）
+      → 发货建单时投 5 条定时消息，逐节点推进并投下一条（2026-12-31 实测：
+      向 broker 注入 step=1/step=4 消息，节点准点推进、末节点签收运单并落 `ORDER_SIGNED:742`；
+      重复消息条件更新 0 行直接跳过。6h/18h 长延时与已验的 30s~300s 同一条
+      `setDeliverTimeMs` 路径，链式自投由查单补偿链实测背书）
+- [x] 三条各自的扫表任务降频（如 30min/10min）作为消息丢失的最终兜底：
+      超时取消 60s→10min（`order.pay.fallback-scan-ms`）、订单查查 30s→10min（`alipay.reconcile-scan-ms`）、
+      充值查查→10min 并**首次真正接上定时**（`recharge.reconcile-scan-ms`，此前该方法无任何调度入口）、
+      物流推进 30min→1h（`logistics.advance-scan-ms`）；`petmall.task.enabled=false` 可整体回退纯扫表
+- [x] 队列积压 / 消费失败 / 延时精度（误差 < 5s）三项验收：
+      积压——`consumerProgress` Diff Total=0；消费失败——注入畸形 body 消息，
+      实测按 10s/30s/1m/2m 退避重试（重试耗尽进 `%DLQ%petmall-task-consumer`，
+      与站内信 DLQ 同一机制，上一轮已验证过查看/重投）；
+      延时精度——超时取消 +120s、查单 +30/60/120/300s 全部误差 <1s
+- [x] 明确不做：评价审核（纯 CPU 规则、毫秒级，异步化只会多一个"审核中"状态）、
       缓存失效（缓存本体在 Redis，一次 invalidate 全局生效，无广播需求）、
       短信验证码（用户同步等码）、AI 对话（SSE 请求-响应型）
 

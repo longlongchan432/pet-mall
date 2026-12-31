@@ -20,6 +20,8 @@ public interface LogisticsMapper {
     List<LogisticsTrace> selectTraces(@Param("recordId") Long recordId);
     /** 把 node_time<=now 且待发生的节点推进为已发生，返回影响行数。 */
     int advanceTraces(@Param("now") Date now);
+    /** 定时消息单节点推进：仅该节点仍待发生时置为已发生，返回影响行数（0=重复消息/已被兜底推进）。 */
+    int advanceTrace(@Param("recordId") Long recordId, @Param("seq") int seq, @Param("now") Date now);
     /** 即将在本次推进中"最后一跳（签收）"落地的订单 id：用于发「已签收」站内信。 */
     List<Long> selectArrivingOrderIds(@Param("now") Date now);
     /** 用户确认收货时立即签收最后一个节点。 */

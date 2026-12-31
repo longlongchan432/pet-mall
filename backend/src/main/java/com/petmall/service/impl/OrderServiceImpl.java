@@ -55,6 +55,9 @@ public class OrderServiceImpl implements OrderService {
     private AlipayGateway alipayGateway;
     @Autowired
     private com.petmall.service.NotifyService notifyService;
+    /** 延时任务生产端（docs/TODO.md 第 7 项）：超时取消/查单补偿改定时消息，扫表降频兜底 */
+    @Autowired
+    private com.petmall.task.TaskProducer taskProducer;
     /** 余额支付密码失败计数（支付宝/银联是各自渠道验证，不存在本站密码） */
     @Autowired
     private org.redisson.api.RedissonClient redisson;
@@ -182,6 +185,11 @@ public class OrderServiceImpl implements OrderService {
         long remindDelay = Math.max(60L, payTimeoutMinutes * 60L - 600L);
         notifyService.publishDelay(com.petmall.notify.NotifyType.ORDER_PAY_REMIND, "order",
                 order.getId(), remindDelay, "ORDER_PAY_REMIND:" + order.getId());
+        // 超时取消改定时消息（docs/TODO.md 第 7 项）：投到"支付超时"时刻，消费端走 cancelIfUnpaid，
+        // 下单事务回滚/消息丢失都无害（查不到单直接跳过 / 降频扫表兜底）
+        taskProducer.send(com.petmall.task.TaskEvent.of(
+                        com.petmall.task.TaskType.ORDER_TIMEOUT_CANCEL, order.getId(), 0),
+                payTimeoutMinutes * 60L);
         // 新订单要立刻出现在"我的订单"里；库存变了，商品列表的库存也不能再是旧值
         cacheListHelper.invalidateAfterCommit("order");
         cacheListHelper.invalidateAfterCommit("product");
@@ -394,6 +402,11 @@ public class OrderServiceImpl implements OrderService {
         payment.setStatus(0);        // 待支付
         payment.setCreateTime(new Date());
         paymentMapper.insert(payment);
+        // 查单补偿链启动（docs/TODO.md 第 7 项）：30s 后第一条，之后 1m/2m/5m/10m 退避；
+        // 消息丢了无妨，10 分钟一次的扫表兜底仍在
+        taskProducer.send(com.petmall.task.TaskEvent.of(
+                        com.petmall.task.TaskType.ORDER_RECONCILE, payment.getId(), 0),
+                com.petmall.task.ReconcileBackoff.SECONDS[0]);
     }
 
     @Override
@@ -602,16 +615,17 @@ public class OrderServiceImpl implements OrderService {
     }
 
     /**
-     * 定时查单兜底：扫描仍待支付的支付宝订单，主动向支付宝核对。
+     * 扫表兜底（已降为 10 分钟一次，docs/TODO.md 第 7 项）：快路径是支付单创建后投的
+     * 30s/1m/2m/5m/10m 退避定时消息，这里只补消息链路失败的场景。
      *
      * <p>为什么需要：cpolar 免费域名重启会变，回调可能发到旧地址；即使回调正常，
-     * 运营商抖动也可能丢通知。这里每 30 秒扫一次最近 2 小时内的待支付单，
-     * 查到 TRADE_SUCCESS 就走与回调完全相同的 confirmAlipayPayment（幂等、金额校验、异常流水共用）。
+     * 运营商抖动也可能丢通知。查到 TRADE_SUCCESS 就走与回调完全相同的 confirmAlipayPayment
+     * （幂等、金额校验、异常流水共用）。
      *
      * <p>不加 @Transactional：外部 HTTP 调用不能占着数据库连接；每条订单各自进 confirm 的事务。
      * 多实例部署时同一订单可能被重复查，但 confirmAlipayPayment 幂等，不会重复入账。
      */
-    @Scheduled(initialDelay = 20_000L, fixedDelay = 30_000L)
+    @Scheduled(initialDelay = 20_000L, fixedDelayString = "${alipay.reconcile-scan-ms:600000}")
     public int reconcilePendingAlipayOrders() {
         if (!alipayProperties.isReady()) {
             return 0; // 支付宝未配置（或凭据缺失）时静默跳过
@@ -630,40 +644,85 @@ public class OrderServiceImpl implements OrderService {
     }
 
     /**
-     * 定时取消超时未支付的订单并回补库存。
+     * 扫表兜底（已降为 10 分钟一次，docs/TODO.md 第 7 项）：快路径是下单时投的
+     * "支付超时"时刻定时消息，消费端调 {@link #cancelTimeoutOrder}；这里只补消息丢失的场景。
      * ponytail: 进程内单实例调度够用；多实例同时跑也不会重复取消（cancelIfUnpaid 是条件更新），
      * 只是多几轮空查询。真要集群化再上 Quartz/分布式锁。
      */
-    @Scheduled(initialDelay = 30_000L, fixedDelay = 60_000L)
+    @Scheduled(initialDelay = 30_000L, fixedDelayString = "${order.pay.fallback-scan-ms:600000}")
     @Transactional
     public int cancelTimeoutOrders() {
         Date deadline = new Date(System.currentTimeMillis() - payTimeoutMinutes * 60_000L);
         int cancelled = 0;
         for (Long id : orderMapper.selectExpiredUnpaidIds(deadline)) {
-            if (orderMapper.cancelIfUnpaid(id) == 0) {
-                continue; // 已被用户支付或取消
+            if (cancelTimeoutOrder(id)) {
+                cancelled++;
             }
-            for (OrderItem item : orderItemMapper.selectByOrderId(id)) {
-                productMapper.updateStock(item.getProductId(), item.getQuantity());
-            }
-            // 支付宝待支付单要一并关掉，否则订单已取消但用户仍能付款
-            Payment pending = paymentMapper.selectByOrderId(id);
-            if (pending != null && Integer.valueOf(1).equals(pending.getPaymentMethod())
-                    && Integer.valueOf(0).equals(pending.getStatus())) {
-                Order cancelledOrder = orderMapper.selectById(id);
-                if (cancelledOrder != null) {
-                    alipayGateway.close(cancelledOrder.getOrderNo());
-                }
-            }
-            cancelled++;
-            // 通知买家：订单已因超时取消（afterCommit 才发）
-            notifyService.publish(com.petmall.notify.NotifyType.ORDER_TIMEOUT_CANCELLED, "order", id);
-        }
-        if (cancelled > 0) {
-            cacheListHelper.invalidateAfterCommit("order");   // 定时任务改了状态，列表不能还挂在待支付
-            cacheListHelper.invalidateAfterCommit("product"); // 库存回补
         }
         return cancelled;
+    }
+
+    /**
+     * 取消一笔超时未支付订单（延时消息消费端与扫表兜底共用的单条逻辑）。
+     *
+     * <p>条件更新抢"取消权"（WHERE status=0），抢到才回补库存/关支付宝单/通知——
+     * 消息重投、消费端与扫表并发都天然幂等。消费端经接口代理调用进独立事务；
+     * 扫表自调用则并入扫表的大事务，与改造前语义一致。
+     */
+    @Override
+    @Transactional
+    public boolean cancelTimeoutOrder(Long orderId) {
+        if (orderMapper.cancelIfUnpaid(orderId) == 0) {
+            return false; // 已被用户支付或取消
+        }
+        for (OrderItem item : orderItemMapper.selectByOrderId(orderId)) {
+            productMapper.updateStock(item.getProductId(), item.getQuantity());
+        }
+        // 支付宝待支付单要一并关掉，否则订单已取消但用户仍能付款
+        Payment pending = paymentMapper.selectByOrderId(orderId);
+        if (pending != null && Integer.valueOf(1).equals(pending.getPaymentMethod())
+                && Integer.valueOf(0).equals(pending.getStatus())) {
+            Order cancelledOrder = orderMapper.selectById(orderId);
+            if (cancelledOrder != null) {
+                alipayGateway.close(cancelledOrder.getOrderNo());
+            }
+        }
+        // 通知买家：订单已因超时取消（afterCommit 才发）
+        notifyService.publish(com.petmall.notify.NotifyType.ORDER_TIMEOUT_CANCELLED, "order", orderId);
+        cacheListHelper.invalidateAfterCommit("order");   // 状态变了，列表不能还挂在待支付
+        cacheListHelper.invalidateAfterCommit("product"); // 库存回补
+        return true;
+    }
+
+    /**
+     * 支付宝订单查单补偿链的消费端逻辑：回源查这笔支付单，仍未支付就向支付宝查单，
+     * 查成即终止；没查成且退避链没跑完，就投下一条定时消息。
+     * 链跑完仍未支付不再自投——10 分钟一次的扫表兜底接手。
+     */
+    @Override
+    public void reconcileAlipayOrder(Long paymentId, int step) {
+        if (!alipayProperties.isReady()) {
+            return;
+        }
+        Payment payment = paymentMapper.selectById(paymentId);
+        if (payment == null || !Integer.valueOf(0).equals(payment.getStatus())
+                || payment.getOrderNo() == null) {
+            return; // 已支付/已关闭/脏数据，链终止
+        }
+        syncAlipayPayment(payment.getOrderNo());
+        Payment fresh = paymentMapper.selectById(paymentId);
+        if (fresh == null || !Integer.valueOf(0).equals(fresh.getStatus())) {
+            return; // 这次查到了（或状态已变），链终止
+        }
+        Order order = orderMapper.selectById(fresh.getOrderId());
+        if (order == null || order.getStatus() == null || order.getStatus() != 0) {
+            return; // 订单已取消/已支付，没有再查的意义
+        }
+        if (step + 1 < com.petmall.task.ReconcileBackoff.length()) {
+            taskProducer.send(com.petmall.task.TaskEvent.of(
+                            com.petmall.task.TaskType.ORDER_RECONCILE, paymentId, step + 1),
+                    com.petmall.task.ReconcileBackoff.SECONDS[step + 1]);
+        }
     }
 
     @Override

@@ -56,6 +56,12 @@
         WHERE status = 0 AND node_time &lt;= #{now}
     </update>
 
+    <!-- 定时消息单节点推进：条件更新保证幂等（重复消息/与扫表并发都只有一边能拿到 1 行） -->
+    <update id="advanceTrace">
+        UPDATE logistics_trace SET status = 1, node_time = #{now}
+        WHERE record_id = #{recordId} AND seq = #{seq} AND status = 0
+    </update>
+
     <!-- 本次推进中会落地"最后一跳（签收）"的订单：必须在 advanceTraces 之前查 -->
     <select id="selectArrivingOrderIds" resultType="java.lang.Long">
         SELECT DISTINCT r.order_id

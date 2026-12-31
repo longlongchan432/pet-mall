@@ -82,6 +82,9 @@ class OrderServiceImplTest {
     /** 支付密码失败计数走 Redis；未 stub 时读取会抛异常，代码里降级为"不锁"，不影响用例 */
     @Mock
     private org.redisson.api.RedissonClient redisson;
+    /** 延时任务生产端（docs/TODO.md 第 7 项）：只验证"投了什么"，投递本身是 mock */
+    @Mock
+    private com.petmall.task.TaskProducer taskProducer;
 
     @InjectMocks
     private OrderServiceImpl orderService;
@@ -582,5 +585,137 @@ class OrderServiceImplTest {
         assertEquals(1, orderService.reconcilePendingAlipayOrders());
         verify(alipayGateway).query("PT32");
         verify(alipayGateway).query("PT33");
+    }
+
+    // ---- 定时消息链路（docs/TODO.md 第 7 项） ----
+
+    @Test
+    void createOrder_schedulesTimeoutCancelMessage() {
+        org.springframework.test.util.ReflectionTestUtils.setField(orderService, "payTimeoutMinutes", 30);
+        Product product = product(1L, "狗粮", "100", 50, 2L);
+        OrderItem item = new OrderItem();
+        item.setProductId(1L);
+        item.setQuantity(1);
+        Order order = new Order();
+        order.setUserId(12L);
+        order.setOrderItems(Collections.singletonList(item));
+
+        when(productMapper.selectById(1L)).thenReturn(product);
+        when(productMapper.updateStock(anyLong(), anyInt())).thenReturn(1);
+        org.mockito.Mockito.doAnswer(inv -> {
+            ((Order) inv.getArgument(0)).setId(88L);   // 模拟 useGeneratedKeys 回填主键
+            return 1;
+        }).when(orderMapper).insert(any(Order.class));
+
+        orderService.createOrder(order);
+
+        ArgumentCaptor<com.petmall.task.TaskEvent> ev = ArgumentCaptor.forClass(com.petmall.task.TaskEvent.class);
+        verify(taskProducer).send(ev.capture(), eq(1800L));   // 30 分钟 = 1800 秒
+        assertEquals("ORDER_TIMEOUT_CANCEL", ev.getValue().getType());
+        assertEquals(88L, ev.getValue().getBizId());
+    }
+
+    @Test
+    void prepareAlipayPayment_startsReconcileChain() {
+        when(paymentMapper.selectByOrderId(32L)).thenReturn(null);
+        org.mockito.Mockito.doAnswer(inv -> {
+            ((Payment) inv.getArgument(0)).setId(55L);
+            return 1;
+        }).when(paymentMapper).insert(any(Payment.class));
+
+        Order order = new Order();
+        order.setId(32L);
+        order.setOrderNo("PT32");
+        order.setTotalAmount(new BigDecimal("10.00"));
+        orderService.prepareAlipayPayment(order);
+
+        ArgumentCaptor<com.petmall.task.TaskEvent> ev = ArgumentCaptor.forClass(com.petmall.task.TaskEvent.class);
+        verify(taskProducer).send(ev.capture(), eq(30L));
+        assertEquals("ORDER_RECONCILE", ev.getValue().getType());
+        assertEquals(55L, ev.getValue().getBizId());
+        assertEquals(0, ev.getValue().getStep());
+    }
+
+    @Test
+    void cancelTimeoutOrder_cancelsUnpaidAndRestoresStock() {
+        when(orderMapper.cancelIfUnpaid(9L)).thenReturn(1);
+        OrderItem item = new OrderItem();
+        item.setProductId(1L);
+        item.setQuantity(2);
+        when(orderItemMapper.selectByOrderId(9L)).thenReturn(Collections.singletonList(item));
+        when(productMapper.updateStock(anyLong(), anyInt())).thenReturn(1);
+        when(paymentMapper.selectByOrderId(9L)).thenReturn(null);
+
+        assertTrue(orderService.cancelTimeoutOrder(9L));
+        verify(productMapper).updateStock(1L, 2);
+        verify(notifyService).publish(com.petmall.notify.NotifyType.ORDER_TIMEOUT_CANCELLED, "order", 9L);
+        verify(cacheListHelper).invalidateAfterCommit("order");
+    }
+
+    @Test
+    void cancelTimeoutOrder_alreadyPaidOrCancelled_noop() {
+        when(orderMapper.cancelIfUnpaid(9L)).thenReturn(0);   // 条件更新没抢到：已支付或已取消
+
+        assertFalse(orderService.cancelTimeoutOrder(9L));
+        verify(orderItemMapper, never()).selectByOrderId(anyLong());
+        verify(notifyService, never()).publish(any(), anyString(), anyLong());
+    }
+
+    @Test
+    void reconcileAlipayOrder_stillPending_schedulesNextBackoff() throws Exception {
+        when(alipayProperties.isReady()).thenReturn(true);
+        Payment p = new Payment();
+        p.setId(5L);
+        p.setOrderId(40L);
+        p.setOrderNo("PT40");
+        p.setStatus(0);
+        when(paymentMapper.selectById(5L)).thenReturn(p);
+        when(alipayGateway.query("PT40")).thenThrow(new RuntimeException("network down"));
+        Order order = new Order();
+        order.setId(40L);
+        order.setStatus(0);
+        when(orderMapper.selectById(40L)).thenReturn(order);
+
+        orderService.reconcileAlipayOrder(5L, 0);
+
+        ArgumentCaptor<com.petmall.task.TaskEvent> ev = ArgumentCaptor.forClass(com.petmall.task.TaskEvent.class);
+        verify(taskProducer).send(ev.capture(), eq(60L));   // 第 2 跳：1 分钟
+        assertEquals("ORDER_RECONCILE", ev.getValue().getType());
+        assertEquals(1, ev.getValue().getStep());
+    }
+
+    @Test
+    void reconcileAlipayOrder_paymentAlreadyPaid_stopsChain() throws Exception {
+        when(alipayProperties.isReady()).thenReturn(true);
+        Payment p = new Payment();
+        p.setId(5L);
+        p.setStatus(1);   // 回调已入账
+        when(paymentMapper.selectById(5L)).thenReturn(p);
+
+        orderService.reconcileAlipayOrder(5L, 0);
+
+        verify(alipayGateway, never()).query(anyString());
+        verify(taskProducer, never()).send(any(), anyLong());
+    }
+
+    @Test
+    void reconcileAlipayOrder_lastStep_noMoreMessages() throws Exception {
+        when(alipayProperties.isReady()).thenReturn(true);
+        Payment p = new Payment();
+        p.setId(5L);
+        p.setOrderId(40L);
+        p.setOrderNo("PT40");
+        p.setStatus(0);
+        when(paymentMapper.selectById(5L)).thenReturn(p);
+        when(alipayGateway.query("PT40")).thenThrow(new RuntimeException("network down"));
+        Order order = new Order();
+        order.setId(40L);
+        order.setStatus(0);
+        when(orderMapper.selectById(40L)).thenReturn(order);
+
+        orderService.reconcileAlipayOrder(5L, com.petmall.task.ReconcileBackoff.length() - 1);
+
+        // 退避链跑完不再自投，交给 10 分钟一次的扫表兜底
+        verify(taskProducer, never()).send(any(), anyLong());
     }
 }

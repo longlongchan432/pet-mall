@@ -10,6 +10,7 @@ import com.petmall.pay.AlipayGateway;
 import com.petmall.pay.AlipayPayResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -28,6 +29,7 @@ class RechargeServiceImplTest {
     private PaymentAnomalyMapper anomalyMapper;
     private AlipayGateway gateway;
     private AlipayProperties props;
+    private com.petmall.task.TaskProducer taskProducer;
 
     @BeforeEach
     void setUp() {
@@ -36,6 +38,7 @@ class RechargeServiceImplTest {
         anomalyMapper = mock(PaymentAnomalyMapper.class);
         gateway = mock(AlipayGateway.class);
         props = mock(AlipayProperties.class);
+        taskProducer = mock(com.petmall.task.TaskProducer.class);
 
         service = new RechargeServiceImpl();
         ReflectionTestUtils.setField(service, "rechargeMapper", rechargeMapper);
@@ -47,6 +50,7 @@ class RechargeServiceImplTest {
         // 站内信旁路：mock 即可（到账逻辑不应依赖通知是否写成功）
         ReflectionTestUtils.setField(service, "notifyService",
                 mock(com.petmall.service.NotifyService.class));
+        ReflectionTestUtils.setField(service, "taskProducer", taskProducer);
     }
 
     private RechargeRecord record(String status, String amount, String tradeNo) {
@@ -130,5 +134,69 @@ class RechargeServiceImplTest {
         assertEquals(AlipayPayResult.ANOMALY,
                 service.confirmAlipayPayment("RC123", "T2", new BigDecimal("100.00")));
         verify(anomalyMapper).insert(any(PaymentAnomaly.class));
+    }
+
+    // ---- 查单补偿退避链（docs/TODO.md 第 7 项） ----
+
+    @Test
+    void createRecharge_startsReconcileChain() {
+        // 模拟 useGeneratedKeys 回填主键
+        Mockito.doAnswer(inv -> {
+            ((RechargeRecord) inv.getArgument(0)).setId(77L);
+            return 1;
+        }).when(rechargeMapper).insert(any(RechargeRecord.class));
+
+        service.createAlipayRecharge(1L, new BigDecimal("100.00"));
+
+        ArgumentCaptor<com.petmall.task.TaskEvent> ev =
+                ArgumentCaptor.forClass(com.petmall.task.TaskEvent.class);
+        verify(taskProducer).send(ev.capture(), eq(30L));
+        assertEquals("RECHARGE_RECONCILE", ev.getValue().getType());
+        assertEquals(77L, ev.getValue().getBizId());
+        assertEquals(0, ev.getValue().getStep());
+    }
+
+    @Test
+    void reconcileRecharge_stillPending_schedulesNextBackoff() throws Exception {
+        RechargeRecord r = record("0", "100.00", null);
+        r.setId(77L);
+        when(props.isReady()).thenReturn(true);
+        when(rechargeMapper.selectById(77L)).thenReturn(r);
+        // 查单没查到：gateway.query 抛异常 → syncFromAlipay 静默返回 false
+        when(gateway.query("RC123")).thenThrow(new RuntimeException("boom"));
+
+        service.reconcileRecharge(77L, 0);
+
+        ArgumentCaptor<com.petmall.task.TaskEvent> ev =
+                ArgumentCaptor.forClass(com.petmall.task.TaskEvent.class);
+        verify(taskProducer).send(ev.capture(), eq(60L));
+        assertEquals(1, ev.getValue().getStep());
+    }
+
+    @Test
+    void reconcileRecharge_alreadyPaid_stopsChain() throws Exception {
+        RechargeRecord r = record("1", "100.00", "T1");
+        r.setId(77L);
+        when(props.isReady()).thenReturn(true);
+        when(rechargeMapper.selectById(77L)).thenReturn(r);
+
+        service.reconcileRecharge(77L, 1);
+
+        verify(taskProducer, never()).send(any(), anyLong());
+        verify(gateway, never()).query(anyString());
+    }
+
+    @Test
+    void reconcileRecharge_lastStep_noMoreMessages() throws Exception {
+        RechargeRecord r = record("0", "100.00", null);
+        r.setId(77L);
+        when(props.isReady()).thenReturn(true);
+        when(rechargeMapper.selectById(77L)).thenReturn(r);
+        when(gateway.query("RC123")).thenThrow(new RuntimeException("boom"));
+
+        service.reconcileRecharge(77L, com.petmall.task.ReconcileBackoff.length() - 1);
+
+        // 退避链跑完不再自投，交给降频扫表兜底
+        verify(taskProducer, never()).send(any(), anyLong());
     }
 }
