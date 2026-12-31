@@ -2,7 +2,7 @@
 
 接口：
   GET    /health              健康检查
-  POST   /api/rag/index       单商品增量索引（后端 RocketMQ 消费者调用，docs/rag-event-index-v1.md）
+  POST   /api/rag/index       单商品增量索引（后端 RocketMQ 消费者调用，docs/ai/rag-event-index-v1.md）
   GET    /api/usage            AI 用量统计（管理员）
   GET    /api/ai/usage/mine    我自己的 AI 额度与最近 7 天用量（登录用户）
   POST   /api/chat/stream     SSE 流式对话（body: {session_id, message, token?}）
@@ -41,7 +41,7 @@ app = FastAPI(title="宠旅驿站 AI 导购服务")
 async def _rag_background_refresh():
     """启动 + 每 RAG_FULL_REBUILD_HOURS 小时做一次**兜底**全量重建（不阻塞请求）。
 
-    增量索引已由 RocketMQ 事件驱动（docs/rag-event-index-v1.md），这里只负责补漏掉的事件，
+    增量索引已由 RocketMQ 事件驱动（docs/ai/rag-event-index-v1.md），这里只负责补漏掉的事件，
     所以间隔从 6 小时降到 24 小时；蓝绿集合切换逻辑不变。
     """
     async def loop():
@@ -110,7 +110,7 @@ async def _reupload_image(data_url: str) -> str:
     """把前端上传失败时退化的 data URL 转存 OSS，返回公网 URL；失败返回空串。
 
     为什么要这一步：`persist()` 会把 image 原样写进 Redis，而 data URL 动辄几百 KB，
-    直接违反「Redis 只存 URL」的约定（docs/ai-vision-v1.md §3.1）。
+    直接违反「Redis 只存 URL」的约定（docs/ai/ai-vision-v1.md §3.1）。
     走内网的 `/file/upload?scene=chat`，让图片落 `chat/` 前缀（30 天生命周期,§3.2），
     AI 服务不引 OSS SDK、不新增凭据。
     转存失败不影响本轮回答——只是刷新后这条消息没有图，即设计里的 B 兜底。
@@ -151,7 +151,7 @@ async def _reupload_image(data_url: str) -> str:
 
 @app.post("/api/rag/index")
 async def rag_index(req: RagIndexRequest, request: Request):
-    """单商品增量索引：后端 RocketMQ 消费者命中事件后调用（docs/rag-event-index-v1.md §5.1）。
+    """单商品增量索引：后端 RocketMQ 消费者命中事件后调用（docs/ai/rag-event-index-v1.md §5.1）。
 
     只收单个 productId，不提供全量入口，避免被刷爆免费 embedding 额度。
     """
@@ -172,7 +172,7 @@ async def health():
 
 @app.get("/api/ai/usage/mine")
 async def my_ai_usage(days: int = 7, authorization: str = Header(default=None)):
-    """我自己的 AI 额度视图（docs/in-site-notification-v1.md §1.5）。
+    """我自己的 AI 额度视图（docs/trade/in-site-notification-v1.md §1.5）。
 
     仅登录用户可查：token 解析不出 userId 一律 401。
     只读自己的 `u{userId}` 计数，看不到别人的用量。
@@ -235,7 +235,7 @@ async def chat_stream(req: ChatRequest, request: Request):
     # 每日对话限流：按登录用户或 IP 计数；Redis 故障会在 ratelimit 内部降级放行
     client_ip = _client_ip(request)
     allowed, used, limit = ratelimit.check_and_incr(user_id, client_ip)
-    # 额度提醒（docs/in-site-notification-v1.md §1.5）：到 80% / 用尽各发一次站内信。
+    # 额度提醒（docs/trade/in-site-notification-v1.md §1.5）：到 80% / 用尽各发一次站内信。
     # 放在限流之后、回答之前，超时 3s；失败只记日志，绝不影响本次对话。
     await notify.notify_quota(user_id, used, limit)
     if not allowed:
@@ -296,7 +296,7 @@ async def chat_stream(req: ChatRequest, request: Request):
             return answer
 
         try:
-            # 图片只走本轮模型上下文，不写历史/记忆（docs/ai-vision-v1.md §3）
+            # 图片只走本轮模型上下文，不写历史/记忆（docs/ai/ai-vision-v1.md §3）
             image_data_url = ""
             if req.image:
                 # 两种来源：OSS URL（前端先上传，刷新后能回放）或 data URL（兼容老逻辑）

@@ -18,7 +18,7 @@ import javax.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 
 /**
- * RocketMQ 收发端（docs/rag-event-index-v1.md §4）。
+ * RocketMQ 收发端（docs/ai/rag-event-index-v1.md §4）。
  *
  * <p>为什么用原生 client 而不是 rocketmq-spring-boot-starter：starter 的自动装配在
  * {@code afterPropertiesSet} 里直接 {@code producer.start()}，连不上 broker 会抛异常，

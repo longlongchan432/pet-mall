@@ -2,7 +2,7 @@ package com.petmall.service;
 
 import com.petmall.entity.Review;
 
-/** 评价自动审核（docs/review-auto-audit-v1.md）。 */
+/** 评价自动审核（docs/trade/review-auto-audit-v1.md）。 */
 public interface ReviewAuditService {
 
     enum Decision { PASS, MANUAL, REJECT }

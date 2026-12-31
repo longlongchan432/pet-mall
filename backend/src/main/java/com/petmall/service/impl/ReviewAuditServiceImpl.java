@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
- * 评价自动审核规则引擎（docs/review-auto-audit-v1.md）。
+ * 评价自动审核规则引擎（docs/trade/review-auto-audit-v1.md）。
  *
  * <p>默认放行，只有确定性违规才 REJECT、模糊可疑才 MANUAL。
  * 词库从 classpath 读取，启动时加载一次。</p>

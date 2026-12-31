@@ -99,7 +99,7 @@ public class PhoneAuthServiceImpl implements PhoneAuthService {
         return registerWithRole(phone, code, password, "merchant-register", 1);
     }
 
-    /** 通用注册：手机号唯一 + 指定场景验证码 + 指定角色（docs/merchant-phone-auth-v1.md §1）。 */
+    /** 通用注册：手机号唯一 + 指定场景验证码 + 指定角色（docs/account/merchant-phone-auth-v1.md §1）。 */
     private Map<String, Object> registerWithRole(String phone, String code, String password,
                                                   String scene, int role) {
         User existing = userMapper.selectByPhone(phone);

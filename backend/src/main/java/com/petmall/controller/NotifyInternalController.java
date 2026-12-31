@@ -16,7 +16,7 @@ import javax.servlet.http.HttpServletRequest;
 import java.util.Map;
 
 /**
- * 站内信内部写入接口（docs/in-site-notification-v1.md §1.5）。
+ * 站内信内部写入接口（docs/trade/in-site-notification-v1.md §1.5）。
  *
  * <p>为什么需要它：AI 服务的分层红线是**不直连 MySQL**，而 AI 额度提醒的触发源在 AI 侧
  * （Redis 计数到 80%）。所以由 AI 侧调这个接口，后端负责落库。

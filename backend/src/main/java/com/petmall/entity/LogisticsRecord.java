@@ -3,7 +3,7 @@ package com.petmall.entity;
 import lombok.Data;
 import java.util.Date;
 
-/** 物流运单（docs/logistics-v1.md）。 */
+/** 物流运单（docs/trade/logistics-v1.md）。 */
 @Data
 public class LogisticsRecord {
     private Long id;

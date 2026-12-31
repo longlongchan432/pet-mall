@@ -28,7 +28,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 支付宝充值：全自动到账，无人工审核（docs/recharge-alipay-v1.md）。
+ * 支付宝充值：全自动到账，无人工审核（docs/payment/recharge-alipay-v1.md）。
  *
  * <p>幂等三道门：① status=1 直接返回；② 条件更新 WHERE status=0；
  * ③ recharge_record.trade_no 唯一索引。金额不符记异常并原路退款。</p>

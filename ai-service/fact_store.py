@@ -1,4 +1,4 @@
-"""L2 长期记忆的永久存档层：Milvus petmall_user_facts（docs/longterm-memory-milvus-v1.md）。
+"""L2 长期记忆的永久存档层：Milvus petmall_user_facts（docs/ai/longterm-memory-milvus-v1.md）。
 
 职责：insert / delete / load_all。永不抛异常，失败返回 False/[]——
 上层 memory.py 的 Redis 热路径照常工作，Milvus 只是永久保险柜。

@@ -39,7 +39,7 @@ public class FileController {
         if (file.isEmpty()) {
             return Result.error("文件不能为空");
         }
-        // scene 决定图片寿命（docs/ai-vision-v1.md §3.2）：chat = 会话图，落 chat/ 前缀，OSS 30 天自动删；
+        // scene 决定图片寿命（docs/ai/ai-vision-v1.md §3.2）：chat = 会话图，落 chat/ 前缀，OSS 30 天自动删；
         // 其余一律按商品图落 upload/ 前缀，永久保留。
         String prefix = "chat".equals(scene) ? ImageStore.PREFIX_CHAT : ImageStore.PREFIX_PRODUCT;
         String originalFilename = file.getOriginalFilename();

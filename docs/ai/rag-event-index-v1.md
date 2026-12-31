@@ -1,7 +1,7 @@
 # RAG 知识库事件驱动增量索引 v1（2026-12-29）
 
 > 状态：**已实现，虚拟机容器部署并端到端验证通过（2026-12-29）**。
-> 前置文档：[`rag-v1.md`](rag-v1.md)（RAG 本体与 §12 蓝绿刷新）、[`docker-deploy-ubuntu-v1.md`](docker-deploy-ubuntu-v1.md)（容器化）。
+> 前置文档：[`rag-v1.md`](rag-v1.md)（RAG 本体与 §12 蓝绿刷新）、[`docker-deploy-ubuntu-v1.md`](../infra/docker-deploy-ubuntu-v1.md)（容器化）。
 > 触发原因：RAG 原来只在**服务启动 + 每 6 小时**全量重建（[`ai-service/main.py#L34-L47`](../ai-service/main.py#L34-L47)），
 > 商家新上架的商品、用户刚审核通过的评价，最长 6 小时内语义检索不到；
 > 而且每次全量都把 **278 条 chunk 全部重新 embedding**，实际可能只变了 1 条。

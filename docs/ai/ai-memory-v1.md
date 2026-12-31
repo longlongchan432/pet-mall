@@ -199,7 +199,7 @@ GET /api/user/info   （带商城 token）→ data.id = 用户ID
 | `ai-service/selftest.py` | 新增记忆测试（落盘/去重/上限/清空/身份注入） |
 | `ai-service/.gitignore` | 增加 `data/` |
 | `frontend/src/components/AiChat.vue` | 刷新后拉 `/api/chat/history` 回放可见对话 |
-| `docs/ai-memory-v1.md` | 本文档 |
+| `docs/ai/ai-memory-v1.md` | 本文档 |
 | `README.md` | 工具清单补 2 个记忆工具 + 说明段落 |
 
 ---

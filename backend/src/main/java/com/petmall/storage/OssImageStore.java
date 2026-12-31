@@ -22,7 +22,7 @@ import java.util.UUID;
  * 现在全站图片只有一个形态：`https://<bucket>.<endpoint>/upload/<uuid>.<ext>`。
  *
  * <p>object key 沿用 `upload/<uuid>.<ext>`，与历史相对路径同名结构，老图按同名 key 上传即可直接替换 URL。
- * 会话图走 `chat/` 前缀，由 OSS 生命周期规则 30 天自动删除（docs/ai-vision-v1.md §3.2）。
+ * 会话图走 `chat/` 前缀，由 OSS 生命周期规则 30 天自动删除（docs/ai/ai-vision-v1.md §3.2）。
  */
 @Component
 public class OssImageStore implements ImageStore {
@@ -95,7 +95,7 @@ public class OssImageStore implements ImageStore {
      *   <li>商品图：UUID 文件名内容不变，可长期缓存（一年）；</li>
      *   <li>会话图：**绝对不能长缓存**。它靠 OSS 生命周期 30 天删除，如果浏览器缓存一年，
      *       删掉之后前端 @error 占位永远不触发，用户会看到一张"已经不存在"的图
-     *       （docs/ai-vision-v1.md §3.2）。用 no-cache：本地可存，但每次使用前必须回源验证。</li>
+     *       （docs/ai/ai-vision-v1.md §3.2）。用 no-cache：本地可存，但每次使用前必须回源验证。</li>
      * </ul>
      */
     static String cacheControl(String prefix) {

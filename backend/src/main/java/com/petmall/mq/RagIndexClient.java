@@ -15,7 +15,7 @@ import org.springframework.web.client.RestTemplate;
 import javax.annotation.PostConstruct;
 
 /**
- * 调 AI 服务的增量索引接口（docs/rag-event-index-v1.md §5.1）。
+ * 调 AI 服务的增量索引接口（docs/ai/rag-event-index-v1.md §5.1）。
  *
  * <p>只传 productId，商品文本由 AI 侧回源拉取——避免「消息里的旧描述覆盖新索引」。
  * AI 侧非 2xx 一律抛异常，让 RocketMQ 按自带策略重试（16 次退避，仍失败进 DLQ）。

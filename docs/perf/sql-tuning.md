@@ -91,8 +91,8 @@ ALTER TABLE payment ADD INDEX idx_method_status_time (payment_method, status, cr
 
 这个项目用户感知的瓶颈从来不是 SQL：
 - 首页慢 → 是 OSS 公网图片下载（已加 `loading="lazy"`）；
-- 列表查询 → 已加 Redis 缓存 + SQL 分页（`CacheListHelper`，见 `docs/list-pagination-cache-v1.md`）；
-- 秒杀并发 → 已用 Redis Stream 削峰 + 三层幂等（见 `docs/seckill-design-v1.md`）。
+- 列表查询 → 已加 Redis 缓存 + SQL 分页（`CacheListHelper`，见 `docs/infra/list-pagination-cache-v1.md`）；
+- 秒杀并发 → 已用 Redis Stream 削峰 + 三层幂等（见 `docs/trade/seckill-design-v1.md`）。
 
 **SQL 索引是"未来保险"，不是当前瓶颈的解药**。面试时能说清这个区别，比"我加了索引所以变快了"更有说服力——后者经不起 EXPLAIN 追问。
 

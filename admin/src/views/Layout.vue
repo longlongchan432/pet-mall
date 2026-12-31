@@ -57,7 +57,7 @@
     <el-container>
       <el-header class="header">
         <div class="header-right">
-          <!-- 站内信：铃铛红点 = 站内信未读 + 公告未读，30s 轮询（不做 WebSocket，见 docs/in-site-notification-v1.md §10） -->
+          <!-- 站内信：铃铛红点 = 站内信未读 + 公告未读，30s 轮询（不做 WebSocket，见 docs/trade/in-site-notification-v1.md §10） -->
           <el-badge :value="unreadCount" :hidden="!unreadCount" :max="99" class="notify-badge">
             <el-button type="text" icon="el-icon-bell" @click="$router.push('/notifications')">消息</el-button>
           </el-badge>

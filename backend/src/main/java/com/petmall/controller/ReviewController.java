@@ -108,7 +108,7 @@ public class ReviewController {
         review.setUserId(userId);
         review.setCreateTime(new Date());
 
-        // 自动审核（docs/review-auto-audit-v1.md）：默认放行，违规拒绝，可疑转人工
+        // 自动审核（docs/trade/review-auto-audit-v1.md）：默认放行，违规拒绝，可疑转人工
         ReviewAuditService.Result audit = reviewAuditService.audit(review, userId);
         String status;
         String message;

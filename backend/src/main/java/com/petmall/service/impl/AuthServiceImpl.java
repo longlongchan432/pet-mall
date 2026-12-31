@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 认证 Redis 操作（设计文档 docs/auth-redis-optimization-v1.md）。
+ * 认证 Redis 操作（设计文档 docs/account/auth-redis-optimization-v1.md）。
  *
  * <p>所有方法都不抛异常：Redis 是安全增强依赖，故障时降级放行，
  * 不能因为缓存挂了就把全部用户挡在门外。</p>

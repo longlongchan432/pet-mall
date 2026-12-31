@@ -3,7 +3,7 @@ package com.petmall.service;
 import java.math.BigDecimal;
 import java.util.Map;
 
-/** 银联支付（docs/unionpay-v1.md）：发起表单 + 异步通知确认。 */
+/** 银联支付（docs/payment/unionpay-v1.md）：发起表单 + 异步通知确认。 */
 public interface UnionpayService {
     /** 生成订单支付的自动提交表单。 */
     String buildPayForm(Long orderId, Long userId) throws Exception;

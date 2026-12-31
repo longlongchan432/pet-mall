@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 /**
- * RAG 知识库增量索引事件的配置（docs/rag-event-index-v1.md）。
+ * RAG 知识库增量索引事件的配置（docs/ai/rag-event-index-v1.md）。
  *
  * <p>nameServer 的默认值就是虚拟机上那套 2 主 2 从集群，本地开发和容器运行共用同一份地址，
  * 不需要为「本机没装 MQ」做任何特殊处理。

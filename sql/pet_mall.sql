@@ -355,7 +355,7 @@ CREATE TABLE `notification` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_event_user` (`event_id`,`user_id`),
   KEY `idx_user_read_time` (`user_id`,`is_read`,`create_time`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='站内信（docs/in-site-notification-v1.md）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='站内信（docs/trade/in-site-notification-v1.md）';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 
@@ -377,7 +377,7 @@ CREATE TABLE `announcement` (
   `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_publish` (`status`,`publish_time`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='系统公告（docs/in-site-notification-v1.md §9）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='系统公告（docs/trade/in-site-notification-v1.md §9）';
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 
@@ -630,7 +630,7 @@ UNLOCK TABLES;
 
 -- Dump completed on 2026-11-18 18:02:19
 
--- ── 物流模块（docs/logistics-v1.md）──────────────────────────────
+-- ── 物流模块（docs/trade/logistics-v1.md）──────────────────────────────
 CREATE TABLE IF NOT EXISTS `logistics_record` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `order_id` bigint NOT NULL COMMENT '订单ID（一单一运单）',

@@ -128,7 +128,7 @@ def today_usage(days=1):
 
 
 def my_usage(user_id, days: int = 7) -> dict:
-    """用户自己的额度视图（docs/in-site-notification-v1.md §1.5）。
+    """用户自己的额度视图（docs/trade/in-site-notification-v1.md §1.5）。
 
     与 `today_usage`（管理员看全站）严格分开：这里只读 `u{user_id}` 这一个身份，
     看不到别人的用量。Redis 不可用时返回上限与 0，不报错。

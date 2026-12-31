@@ -16,7 +16,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * RAG 索引事件的发布时机（docs/rag-event-index-v1.md §4.4）。
+ * RAG 索引事件的发布时机（docs/ai/rag-event-index-v1.md §4.4）。
  *
  * <p>最关键的一条：事务回滚时**绝不能**发消息，否则 AI 侧按「新数据」重建了索引，
  * 而库里是回滚后的旧数据，索引与库永久不一致（只有下一次全量重建才会纠正）。

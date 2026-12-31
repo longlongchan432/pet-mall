@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /**
- * 列表查询的 Redis 缓存 + Redisson 锁防击穿（docs/list-pagination-cache-v1.md）。
+ * 列表查询的 Redis 缓存 + Redisson 锁防击穿（docs/infra/list-pagination-cache-v1.md）。
  *
  * 流程：读缓存 → miss → tryLock → 双重检查 → 查DB → 写缓存；
  * 没拿到锁则短暂等待后重试读缓存，仍 miss 则降级查 DB。

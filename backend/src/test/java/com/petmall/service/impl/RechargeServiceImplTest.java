@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** 支付宝充值单测（docs/recharge-alipay-v1.md）。 */
+/** 支付宝充值单测（docs/payment/recharge-alipay-v1.md）。 */
 class RechargeServiceImplTest {
 
     private RechargeServiceImpl service;

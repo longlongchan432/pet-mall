@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** 银联入账逻辑单测：金额校验、幂等、状态互斥（docs/unionpay-v1.md）。 */
+/** 银联入账逻辑单测：金额校验、幂等、状态互斥（docs/payment/unionpay-v1.md）。 */
 class UnionpayServiceImplTest {
     @Mock private UnionpayGateway gateway;
     @Mock private OrderMapper orderMapper;

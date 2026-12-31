@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 站内信的两个定时任务（docs/in-site-notification-v1.md §7.3、§8）。
+ * 站内信的两个定时任务（docs/trade/in-site-notification-v1.md §7.3、§8）。
  *
  * <ol>
  *   <li><b>券到期提醒</b>：券的过期时间写在券模板上（coupon.end_time），不是"领券时刻 + 固定时长"，

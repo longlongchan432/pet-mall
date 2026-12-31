@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 系统公告（docs/in-site-notification-v1.md §9）。
+ * 系统公告（docs/trade/in-site-notification-v1.md §9）。
  *
  * <p>不走 MQ：公告没有扇出需求，管理员发布即生效，用户下次打开通知页就能看到。
  * 已读状态存在 announcement_read，不给每个用户复制一条公告记录。

@@ -53,7 +53,7 @@
 
 ## 6. 商品/评价变更 → AI 知识库增量索引（RocketMQ 事件驱动） — ✅ 完成（2026-12-29）
 
-> 设计文档：[`docs/rag-event-index-v1.md`](rag-event-index-v1.md)（含实测数据与踩坑）
+> 设计文档：[`docs/ai/rag-event-index-v1.md`](ai/rag-event-index-v1.md)（含实测数据与踩坑）
 > 背景：RAG 原来只在启动 + 每 6 小时全量重建（`ai-service/main.py`、`ai-service/rag.py#refresh_if_stale`），
 > 新上架商品 / 新审核通过的评价最长 6 小时检索不到；且每次全量把 278 条 chunk 全部重新 embedding。
 
@@ -118,9 +118,9 @@
 
 ## 8. 以图找同款 v2：视觉特征卡 + 向量召回 — ✅ 完成（2026-12-29）
 
-> 设计文档：[`docs/visual-product-match-v2.md`](visual-product-match-v2.md)
+> 设计文档：[`docs/ai/visual-product-match-v2.md`](ai/visual-product-match-v2.md)
 > 触发：用户上传一张图，库里有一模一样的商品（`id=173`「狗狗雪糕」，用的就是这张 OSS 图），
-> AI 却答"不属于宠物用品，所以找不到"。根因记录在 [`visual-product-match-v1.md` §7](visual-product-match-v1.md)。
+> AI 却答"不属于宠物用品，所以找不到"。根因记录在 [`visual-product-match-v1.md` §7](ai/visual-product-match-v1.md)。
 > 要害：v1 靠「文字粗筛」找候选，而这批商品名/描述与图片内容零关联；且"看第一眼不像宠物用品就拒答"
 > 把真正想找货的用户挡在门外。
 > 结果：特征卡 44 张全部生成、`source=image` chunk 166 条；**回归门禁通过**（发 173 的图 → 召回最高 0.95 →
@@ -142,7 +142,7 @@
 
 ## 9. 图片存储统一到 OSS（删掉 local / sftp） — ✅ 完成（2026-12-29）
 
-> 记录：[`docs/oss-image-store-v1.md` §8](oss-image-store-v1.md)。起因：三套实现 + 三条 URL 契约，
+> 记录：[`docs/infra/oss-image-store-v1.md` §8](infra/oss-image-store-v1.md)。起因：三套实现 + 三条 URL 契约，
 > 前端 8 处分流、两个 nginx 各挂一份共享目录；而且云端视觉模型取不到内网 `/upload/`，
 > 「以图找同款」实际只覆盖 5/166 个商品（3%）。
 
@@ -158,7 +158,7 @@
 
 ## 10. 站内信 v1：事件驱动的站内通知 — ✅ 全部完成（2026-12-30）
 
-> 设计文档：[`docs/in-site-notification-v1.md`](in-site-notification-v1.md)
+> 设计文档：[`docs/trade/in-site-notification-v1.md`](trade/in-site-notification-v1.md)
 > 起因：项目没有任何"服务端主动告知"的通道 —— 买家只能反复刷订单页看发货，商家靠人盯后台，
 > 评价被拒没人知道，退款结果没有回执。
 > 结论：用已在跑的 RocketMQ（延时 + 死信都是刚需），**扇出放消费端**，MySQL 存真相。
@@ -191,4 +191,4 @@
 ## 已完成（不再列）
 
 容器化部署六容器、路线 B 数据迁移、支付四问题修复、AI 限流与用量、评价审核、cpolar 域名自动跟随、JWT 安全修复、秒杀 P1/P2/P3、支付宝 return-url 修复。
-报告见 `docs/perf/` 与 `docs/seckill-design-v1.md`。
+报告见 `docs/perf/` 与 `docs/trade/seckill-design-v1.md`。

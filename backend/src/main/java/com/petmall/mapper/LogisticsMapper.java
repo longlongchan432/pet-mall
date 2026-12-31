@@ -7,7 +7,7 @@ import org.apache.ibatis.annotations.Param;
 import java.util.Date;
 import java.util.List;
 
-/** 物流运单与轨迹（docs/logistics-v1.md）。 */
+/** 物流运单与轨迹（docs/trade/logistics-v1.md）。 */
 public interface LogisticsMapper {
     int insertRecord(LogisticsRecord record);
     LogisticsRecord selectByOrderId(@Param("orderId") Long orderId);

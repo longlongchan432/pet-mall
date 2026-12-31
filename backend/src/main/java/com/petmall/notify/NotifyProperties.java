@@ -5,7 +5,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 /**
- * 站内信事件链路配置（docs/in-site-notification-v1.md）。
+ * 站内信事件链路配置（docs/trade/in-site-notification-v1.md）。
  *
  * <p>和 RAG 事件共用同一套 2 主 2 从集群与降级策略（见 {@link NotifyProducer}），
  * 只是 topic / group 独立，互不影响：站内信消费失败不会拖累知识库索引。

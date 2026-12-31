@@ -30,7 +30,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * 银联全渠道 5.1.0 前台支付网关（docs/unionpay-v1.md）。
+ * 银联全渠道 5.1.0 前台支付网关（docs/payment/unionpay-v1.md）。
  *
  * <p>签名算法严格照官方 SDK 的 SDKUtil.signData() 实现（从 IJPay 开源版核对）：
  * 除 signature 外所有字段按 key 升序拼 k=v& → SHA-256 摘要转16进制字符串 →
@@ -195,7 +195,7 @@ public class UnionpayGateway {
 
     /**
      * 主动查单（交易状态查询）。回调丢失时前端轮询/定时任务调用，
-     * 避免"钱付了订单没变"（docs/unionpay-v1.md）。
+     * 避免"钱付了订单没变"（docs/payment/unionpay-v1.md）。
      * 返回：respCode=00 且 txnAmt>0 时，Map 含 orderId/queryId/txnAmt(分)/respCode；否则 null。
      */
     public Map<String, String> query(String orderNo) {

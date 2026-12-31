@@ -3,7 +3,7 @@ package com.petmall.notify;
 import lombok.Data;
 
 /**
- * 站内信事件体（docs/in-site-notification-v1.md §6）。
+ * 站内信事件体（docs/trade/in-site-notification-v1.md §6）。
  *
  * <p>纪律：**只带"发生了什么 + 哪个业务对象"**，不带接收人、不带业务文案。
  * 接收人与文案都由消费端回源查库生成 —— 消息在队列里躺一会儿也不会带出过期信息

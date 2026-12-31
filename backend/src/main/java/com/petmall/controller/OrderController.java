@@ -230,7 +230,7 @@ public class OrderController {
         if (role != 2 && !order.getUserId().equals(userId) && !order.getMerchantId().equals(userId)) {
             return Result.error(403, "无权限访问");
         }
-        // 轨迹从 DB 读（运单+轨迹表），不再按发货时间现算假数据（docs/logistics-v1.md）
+        // 轨迹从 DB 读（运单+轨迹表），不再按发货时间现算假数据（docs/trade/logistics-v1.md）
         return Result.success(logisticsService.getTraces(id));
     }
 

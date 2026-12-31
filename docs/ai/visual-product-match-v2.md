@@ -2,7 +2,7 @@
 
 > 状态：**已实现（2026-12-29）**，虚拟机 `192.168.100.129` 已部署并按 §11 验收（173 门禁通过）。
 > 已完成：**图片托管归一**（2026-12-29，`local`/`sftp` 删除、70 张老图迁 OSS、`product.image` 全量改成完整 URL，
-> 见 [`oss-image-store-v1.md`](oss-image-store-v1.md) §8）—— §5.2 不再是待办。
+> 见 [`oss-image-store-v1.md`](../infra/oss-image-store-v1.md) §8）—— §5.2 不再是待办。
 > 已完成：`image_card.py`（特征卡 + 缓存）、`i-{pid}` 索引、`visual_search` 工具、提示词改造、selftest、部署验收。
 > 落地时发现并修正了一处设计错误：**`is_product_shot` 不能拦召回**，只能拦精排（见 §4「弱图规则」）。
 > 触发案例：[`visual-product-match-v1.md`](visual-product-match-v1.md#L107-L146) §7 ——
@@ -223,7 +223,7 @@ v1「看第一眼就拒」的同一种误判，只是换了个字段名。
 - `sql/pet_mall.sql` 233 处引用同步（0 处相对路径）；
 - 验证：`GET /api/product/public/170` 返回的 image 直链 200 `image/png`。
 
-细节见 [`oss-image-store-v1.md`](oss-image-store-v1.md) §8。**下面三种备选做法留作记录，不再需要执行**：
+细节见 [`oss-image-store-v1.md`](../infra/oss-image-store-v1.md) §8。**下面三种备选做法留作记录，不再需要执行**：
 
 | 做法 | 说明 | 结论 |
 |---|---|---|

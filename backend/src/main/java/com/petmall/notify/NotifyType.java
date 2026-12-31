@@ -1,7 +1,7 @@
 package com.petmall.notify;
 
 /**
- * 站内信事件类型（docs/in-site-notification-v1.md §6）。
+ * 站内信事件类型（docs/trade/in-site-notification-v1.md §6）。
  *
  * <p>枚举名同时作为 RocketMQ 的 tag 和通知的 `type` 字段，便于按类型排障与筛选。
  */

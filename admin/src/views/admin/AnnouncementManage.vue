@@ -65,7 +65,7 @@
 
 <script>
 /**
- * 系统公告管理（docs/in-site-notification-v1.md §9）：
+ * 系统公告管理（docs/trade/in-site-notification-v1.md §9）：
  * 公告走独立表，发布即生效，用户下次打开通知页就能看到；下线/删除只影响可见性。
  */
 import api from '../../api'

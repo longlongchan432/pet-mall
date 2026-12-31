@@ -68,7 +68,7 @@ jwt:
   secret: ${JWT_SECRET:pleaseChangeThisJwtSecretBeforeDeploy}   # 务必改为随机强密钥，切勿使用默认值（否则可伪造登录令牌）
   expiration: 86400000 # 24小时
 
-# 登录安全：Redis 爆破防护 + token 版本号（docs/auth-redis-optimization-v1.md）
+# 登录安全：Redis 爆破防护 + token 版本号（docs/account/auth-redis-optimization-v1.md）
 auth:
   login:
     max-fail: 5               # 15 分钟内失败几次触发锁定
@@ -79,11 +79,11 @@ auth:
     send-interval-seconds: 60 # 同一手机号发送间隔（防轰炸）
     max-verify-fails: 5       # 验证码最多错 5 次
 
-# 支付宝充值（docs/recharge-alipay-v1.md）
+# 支付宝充值（docs/payment/recharge-alipay-v1.md）
 recharge:
   max-amount: 5000            # 单次充值上限，防误操作
 
-# 评价自动审核（docs/review-auto-audit-v1.md）
+# 评价自动审核（docs/trade/review-auto-audit-v1.md）
 review:
   audit:
     min-length: 5              # 评价最少字数
@@ -103,7 +103,7 @@ order:
   pay:
     timeout-minutes: 30 # 待支付订单超时自动取消并回补库存（下单投定时消息，10 分钟扫表兜底）
 
-# RAG 知识库增量索引事件（docs/rag-event-index-v1.md）
+# RAG 知识库增量索引事件（docs/ai/rag-event-index-v1.md）
 # 商品/评价变更 → RocketMQ → 后端消费 → 调 AI 的 /api/rag/index 只重建该商品
 # 本机开发直连虚拟机上那套 2 主 2 从集群，本地不装 MQ；集群不可达时降级不阻断启动
 petmall:
@@ -119,7 +119,7 @@ petmall:
     reconnect-ms: 60000        # 连不上 broker 时多久重连一次
     send-timeout-ms: 3000      # 发消息超时，超了就丢这条事件（全量重建兜底）
     http-timeout-ms: 5000      # 调 AI 增量索引接口的超时
-  # 站内信事件（docs/in-site-notification-v1.md）：独立 topic/group，和 RAG 互不影响
+  # 站内信事件（docs/trade/in-site-notification-v1.md）：独立 topic/group，和 RAG 互不影响
   notify:
     enabled: ${NOTIFY_ENABLED:true}
     name-server: ${ROCKETMQ_NAME_SERVER:192.168.100.129:9876;192.168.100.132:9876}
@@ -153,7 +153,7 @@ file:
     access-key-secret: ${ALIYUN_OSS_KEY_SECRET:}
     url-prefix: ${ALIYUN_OSS_URL_PREFIX:https://java-aichenshilin.oss-cn-beijing.aliyuncs.com}
 
-# 银联全渠道 5.1.0（docs/unionpay-v1.md）。证书路径由环境变量注入，证书文件不入库。
+# 银联全渠道 5.1.0（docs/payment/unionpay-v1.md）。证书路径由环境变量注入，证书文件不入库。
 unionpay:
   mer-id: ${UNIONPAY_MER_ID:700000000000001}
   cert-pfx: ${UNIONPAY_CERT_PFX:}

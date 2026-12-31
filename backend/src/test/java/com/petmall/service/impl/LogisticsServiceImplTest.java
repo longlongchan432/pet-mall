@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** 模拟物流系统单测（docs/logistics-v1.md）。 */
+/** 模拟物流系统单测（docs/trade/logistics-v1.md）。 */
 class LogisticsServiceImplTest {
     @Mock private LogisticsMapper mapper;
     @Mock private com.petmall.service.NotifyService notifyService;

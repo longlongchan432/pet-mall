@@ -4,7 +4,7 @@ import com.petmall.pay.AlipayPayResult;
 import java.math.BigDecimal;
 import java.util.Map;
 
-/** 支付宝充值（docs/recharge-alipay-v1.md）：全自动到账，无人工审核。 */
+/** 支付宝充值（docs/payment/recharge-alipay-v1.md）：全自动到账，无人工审核。 */
 public interface RechargeService {
 
     /** 发起充值，返回充值单号（Controller 拿它 buildPagePayForm）。 */

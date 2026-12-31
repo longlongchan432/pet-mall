@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** 认证 Redis 操作单测（docs/auth-redis-optimization-v1.md）。 */
+/** 认证 Redis 操作单测（docs/account/auth-redis-optimization-v1.md）。 */
 class AuthServiceImplTest {
 
     private RedissonClient redisson;

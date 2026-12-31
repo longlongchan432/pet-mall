@@ -7,7 +7,7 @@ import com.petmall.notify.NotifyType;
 import java.util.List;
 
 /**
- * 站内信（docs/in-site-notification-v1.md）。
+ * 站内信（docs/trade/in-site-notification-v1.md）。
  *
  * <p>职责边界：
  * <ul>

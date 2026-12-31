@@ -248,7 +248,7 @@ def test_visual_compare_tool():
 
 
 def test_visual_search_tool():
-    """v2：视觉特征卡召回工具（docs/visual-product-match-v2.md）。
+    """v2：视觉特征卡召回工具（docs/ai/visual-product-match-v2.md）。
 
     验三件事：工具声明存在且枚举闭集、agent 接了本地分支、
     card_to_text 对用户侧/商品侧输出同一种格式（这是两侧可比的前提）。

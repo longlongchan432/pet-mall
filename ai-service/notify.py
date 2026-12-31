@@ -1,4 +1,4 @@
-"""AI 对话额度的站内信提醒（docs/in-site-notification-v1.md §1.5）。
+"""AI 对话额度的站内信提醒（docs/trade/in-site-notification-v1.md §1.5）。
 
 为什么这条通知放在 AI 侧：额度的计数本来就在 `ratelimit`（Redis）里，
 再绕回业务侧反而多一跳；但 AI 服务的分层红线是**不直连 MySQL**，

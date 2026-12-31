@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** 手机号登录/注册单测（docs/phone-auth-v1.md）。 */
+/** 手机号登录/注册单测（docs/account/phone-auth-v1.md）。 */
 class PhoneAuthServiceImplTest {
 
     private RedissonClient redisson;

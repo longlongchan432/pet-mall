@@ -15,7 +15,7 @@ import javax.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 
 /**
- * 站内信事件的生产端（docs/in-site-notification-v1.md §6）。
+ * 站内信事件的生产端（docs/trade/in-site-notification-v1.md §6）。
  *
  * <p>照抄 {@code RagMqClient} 的两条纪律，理由完全相同：
  * <ol>

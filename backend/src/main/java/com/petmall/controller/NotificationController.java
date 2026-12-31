@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 站内信（docs/in-site-notification-v1.md §10）。
+ * 站内信（docs/trade/in-site-notification-v1.md §10）。
  *
  * <p>所有接口都从 request 里取 userId（登录拦截器已校验），
  * 不存在"传别人的 id 看别人的通知"的可能。

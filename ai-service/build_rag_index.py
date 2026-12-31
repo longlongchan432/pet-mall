@@ -1,4 +1,4 @@
-"""RAG 建库脚本（docs/rag-v1.md §4）：HTTP 拉商品/评价 → embedding → 写 Milvus。
+"""RAG 建库脚本（docs/ai/rag-v1.md §4）：HTTP 拉商品/评价 → embedding → 写 Milvus。
 
 运行：python build_rag_index.py [--dry-run]
 - --dry-run 只统计 chunk 数，不调 embedding / 不写 Milvus（验证数据拉取）
@@ -72,7 +72,7 @@ def build_chunks(products):
 
 
 def build_image_chunks(products, cache=None):
-    """商品图的视觉特征卡 chunk（docs/visual-product-match-v2.md §5.1）。
+    """商品图的视觉特征卡 chunk（docs/ai/visual-product-match-v2.md §5.1）。
 
     `i-{pid}` + `source=image` + `text=card_to_text(卡)`。
     同一张图被多个商品复用时只标注一次（按 URL 缓存），失败的商品直接跳过、不阻断建库。

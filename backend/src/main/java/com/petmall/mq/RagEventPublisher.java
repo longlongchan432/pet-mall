@@ -8,7 +8,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
- * 商品/评价变更事件的发布入口（docs/rag-event-index-v1.md §4.3 / §4.4）。
+ * 商品/评价变更事件的发布入口（docs/ai/rag-event-index-v1.md §4.3 / §4.4）。
  *
  * <p>两条纪律：
  * <ol>

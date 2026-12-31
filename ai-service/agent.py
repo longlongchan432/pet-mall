@@ -544,7 +544,7 @@ async def run_agent(user_message: str, history: list, token: str = None,
             return json.dumps(fallback, ensure_ascii=False), fallback
 
     async def _visual_search(args: dict) -> tuple:
-        """以图找同款：把模型填的「视觉特征卡」变成文本做向量召回（docs/visual-product-match-v2.md §4）。
+        """以图找同款：把模型填的「视觉特征卡」变成文本做向量召回（docs/ai/visual-product-match-v2.md §4）。
 
         和 compare_product_images 的分工：这个负责**召回**（不依赖商品名，解决"说不出"），
         那个负责**精排**（拿原图逐张比对）。两者都只是候选来源，仍必须 recommend_products 定稿。

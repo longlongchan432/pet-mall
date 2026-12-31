@@ -5,7 +5,7 @@ import lombok.Data;
 import java.util.Date;
 
 /**
- * 系统公告（docs/in-site-notification-v1.md §9）。
+ * 系统公告（docs/trade/in-site-notification-v1.md §9）。
  *
  * <p>不给每个用户复制一条记录：一条公告 × 1000 用户 = 1000 行纯浪费，
  * 改成 announcement + announcement_read（只记"谁读过"）。

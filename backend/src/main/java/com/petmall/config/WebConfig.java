@@ -34,7 +34,7 @@ public class WebConfig implements WebMvcConfigurer {
                         "/seckill/activities",
                         // 第三方异步通知由支付服务器调用，不携带我们的 JWT
                         "/pay/alipay/notify", "/pay/unionpay/notify",
-                        // AI 服务写站内信用内部密钥鉴权（docs/in-site-notification-v1.md §1.5），没有用户 JWT
+                        // AI 服务写站内信用内部密钥鉴权（docs/trade/in-site-notification-v1.md §1.5），没有用户 JWT
                         "/notification/internal",
                         // 异常转发到 /error 时不该再走登录校验，否则真实错误会被盖成 401
                         "/error");

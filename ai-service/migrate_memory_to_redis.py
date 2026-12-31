@@ -1,4 +1,4 @@
-"""一次性迁移：ai-service/data/memory.json → Redis（docs/ai-memory-v1.md §11.5）。
+"""一次性迁移：ai-service/data/memory.json → Redis（docs/ai/ai-memory-v1.md §11.5）。
 
 运行方式（在 ai-service 目录下）：python migrate_memory_to_redis.py
 - 读旧 JSON（不存在则退出）

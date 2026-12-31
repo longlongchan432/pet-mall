@@ -24,7 +24,7 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 站内信实现（docs/in-site-notification-v1.md §4 ~ §7）。
+ * 站内信实现（docs/trade/in-site-notification-v1.md §4 ~ §7）。
  *
  * <p>三条纪律：
  * <ol>
@@ -49,7 +49,7 @@ public class NotifyServiceImpl implements NotifyService {
     @Autowired private com.petmall.mapper.PaymentAnomalyMapper anomalyMapper;
     @Autowired private com.petmall.mapper.UserMapper userMapper;
 
-    /** 库存低于等于这个值就提醒商家（docs/in-site-notification-v1.md §1.2） */
+    /** 库存低于等于这个值就提醒商家（docs/trade/in-site-notification-v1.md §1.2） */
     @org.springframework.beans.factory.annotation.Value("${petmall.notify.low-stock-threshold:5}")
     private int lowStockThreshold;
 

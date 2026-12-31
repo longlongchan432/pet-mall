@@ -3,7 +3,7 @@ package com.petmall.service;
 import java.util.List;
 import java.util.Map;
 
-/** 模拟物流系统（docs/logistics-v1.md）。 */
+/** 模拟物流系统（docs/trade/logistics-v1.md）。 */
 public interface LogisticsService {
     /** 校验物流公司+单号格式，错误返回提示；合法返回 null。 */
     String validateTrackingNo(String companyCode, String trackingNo);

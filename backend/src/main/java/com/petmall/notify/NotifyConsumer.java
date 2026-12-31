@@ -16,7 +16,7 @@ import javax.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 
 /**
- * 站内信事件的消费端（docs/in-site-notification-v1.md §7）。
+ * 站内信事件的消费端（docs/trade/in-site-notification-v1.md §7）。
  *
  * <p>独立成类而不是塞进 producer：Spring Boot 2.6+ 默认禁止循环依赖，
  * 消费者依赖 {@link com.petmall.service.NotifyService}，若和 producer 合在一个类里就会形成

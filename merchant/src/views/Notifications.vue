@@ -51,7 +51,7 @@
 
 <script>
 /**
- * 商家中心的通知收件箱（docs/in-site-notification-v1.md §10）。
+ * 商家中心的通知收件箱（docs/trade/in-site-notification-v1.md §10）。
  * 与商城端同一个后端接口，点击某条：先置已读，再跳到商家侧对应业务页。
  */
 import api from '../api'

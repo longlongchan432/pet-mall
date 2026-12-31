@@ -781,7 +781,7 @@ public class OrderServiceImpl implements OrderService {
                     throw new RuntimeException("支付宝退款失败，请稍后重试或联系客服");
                 }
             } else if (method == 5) {
-                // 银联退款没接自动接口（docs/unionpay-v1.md 明确不做）。绝不能像以前那样
+                // 银联退款没接自动接口（docs/payment/unionpay-v1.md 明确不做）。绝不能像以前那样
                 // 落到下面的"退余额"分支——银联那边一分没退，平台凭空给用户加钱。
                 throw new RuntimeException("银联订单需在银联商户后台退款，暂不支持自动退款，请联系管理员");
             } else {

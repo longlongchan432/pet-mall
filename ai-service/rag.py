@@ -1,4 +1,4 @@
-"""RAG 检索层：硅基流动 embedding + Milvus 向量检索（docs/rag-v1.md）。
+"""RAG 检索层：硅基流动 embedding + Milvus 向量检索（docs/ai/rag-v1.md）。
 
 设计要点：
 - 上层 rag_search(query, top_k) 一个函数，失败一律返回带 error 的 dict，不抛异常；
@@ -244,7 +244,7 @@ def _fetch_product(product_id: int):
 
 
 def index_product(product_id: int) -> dict:
-    """单商品增量索引（docs/rag-event-index-v1.md §5.2）。
+    """单商品增量索引（docs/ai/rag-event-index-v1.md §5.2）。
 
     事件粒度是「商品」而不是「评价」：评价事件也重建该商品的全部 chunk，
     因为评价可能被拒绝/删除，单条 upsert 处理不了「删除」。
@@ -301,7 +301,7 @@ def index_product(product_id: int) -> dict:
         [c["rating"] for c in chunks],
         vectors,
     ])
-    col.flush()                                      # 不 flush 则新数据不可检索（docs/rag-v1.md 踩过的坑）
+    col.flush()                                      # 不 flush 则新数据不可检索（docs/ai/rag-v1.md 踩过的坑）
     try:
         col.load()                                   # 已 load 的集合 flush 后重新 load，确保新 segment 参与检索
     except Exception as e:

@@ -42,7 +42,7 @@
           <div class="header-right">
             <el-button v-if="!userInfo" @click="$router.push('/login')">登录</el-button>
             <el-button v-if="!userInfo" @click="$router.push('/register')">注册</el-button>
-            <!-- 站内信：红点靠 30s 轮询未读数（不做 WebSocket，理由见 docs/in-site-notification-v1.md §10） -->
+            <!-- 站内信：红点靠 30s 轮询未读数（不做 WebSocket，理由见 docs/trade/in-site-notification-v1.md §10） -->
             <el-badge v-if="userInfo" :value="unreadCount" :hidden="!unreadCount" :max="99" class="notify-badge">
               <el-button icon="el-icon-bell" @click="$router.push('/notifications')">消息</el-button>
             </el-badge>

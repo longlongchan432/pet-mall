@@ -84,7 +84,7 @@ public class UserController {
         return Result.success("已退出登录");
     }
 
-    // ── 手机号验证码（docs/phone-auth-v1.md）──────────────────
+    // ── 手机号验证码（docs/account/phone-auth-v1.md）──────────────────
 
     /** 发送短信验证码（有阿里云凭据发真短信，否则 Log 降级）。 */
     @PostMapping("/sms/send")
@@ -115,7 +115,7 @@ public class UserController {
         }
     }
 
-    /** 商家手机号验证码登录（只放行 role=1，docs/merchant-phone-auth-v1.md）。 */
+    /** 商家手机号验证码登录（只放行 role=1，docs/account/merchant-phone-auth-v1.md）。 */
     @PostMapping("/merchant/phone/login")
     public Result<Map<String, Object>> merchantPhoneLogin(@RequestBody Map<String, String> params) {
         try {

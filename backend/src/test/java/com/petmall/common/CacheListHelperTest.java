@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-/** 列表缓存 + 锁防击穿（docs/list-pagination-cache-v1.md）。 */
+/** 列表缓存 + 锁防击穿（docs/infra/list-pagination-cache-v1.md）。 */
 class CacheListHelperTest {
     @Mock private RedissonClient redisson;
     @Mock private RBucket<String> bucket;

@@ -15,7 +15,7 @@ import java.security.SecureRandom;
 import java.text.SimpleDateFormat;
 import java.util.*;
 
-/** 模拟物流系统：结构真实（DB+状态机+时间推进），数据是测试环境模拟（docs/logistics-v1.md）。 */
+/** 模拟物流系统：结构真实（DB+状态机+时间推进），数据是测试环境模拟（docs/trade/logistics-v1.md）。 */
 @Service
 public class LogisticsServiceImpl implements LogisticsService {
     private static final Logger log = LoggerFactory.getLogger(LogisticsServiceImpl.class);

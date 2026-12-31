@@ -18,7 +18,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 /**
- * 调 AI 增量索引接口的契约（docs/rag-event-index-v1.md §5.1）。
+ * 调 AI 增量索引接口的契约（docs/ai/rag-event-index-v1.md §5.1）。
  *
  * <p>重点：AI 侧返回非 2xx 必须**抛异常**，这样 RocketMQ 消费者才会返回 RECONSUME_LATER 触发重试；
  * 如果在这里把异常吞掉，事件就静默丢了。

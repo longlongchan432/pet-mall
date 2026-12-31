@@ -51,7 +51,7 @@
 
 <script>
 /**
- * 后台管理的通知收件箱（docs/in-site-notification-v1.md §10）。
+ * 后台管理的通知收件箱（docs/trade/in-site-notification-v1.md §10）。
  * 管理员主要收「支付异常待处理」这类需要有人盯的通知；点击先置已读，再跳对应管理页。
  */
 import api from '../api'

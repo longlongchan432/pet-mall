@@ -481,12 +481,12 @@ docker compose exec -T petmall-mysql mysql -uroot -pyour_mysql_password pet_mall
 ### 9.3 换成对象存储（MinIO / OSS）— ✅ 已完成
 
 > 实际落地用的是**阿里云 OSS**（不是 MinIO）：`OssImageStore` 为唯一实现，
-> 后端返回 `https://<bucket>.<endpoint>/upload/<uuid>.<ext>` 完整 URL。见 `docs/oss-image-store-v1.md`。
+> 后端返回 `https://<bucket>.<endpoint>/upload/<uuid>.<ext>` 完整 URL。见 `docs/infra/oss-image-store-v1.md`。
 > 下面是当初的预判，保留作背景。
 
 代码里已经有 `ImageStore` 这道缝（`LocalImageStore` / `SftpImageStore` 两个实现），加一个 `S3ImageStore` 就够了。
 `cgr.dev/chainguard/minio:latest` 这台虚拟机上已经有镜像，起个容器就是 S3 兼容服务。
-详见 `docs/upload-remote-storage-v1.md` §六。
+详见 `docs/infra/upload-remote-storage-v1.md` §六。
 
 ---
 
@@ -516,7 +516,7 @@ docker compose exec -T petmall-mysql mysql -uroot -pyour_mysql_password pet_mall
 | `ai-service/.dockerignore` | 滤掉 `.env`（密钥不进镜像）、`data/` | 一般不用动 |
 | `ai-service/requirements.txt` | 含 `redis>=5.0`（AI 限流用）；**改了必须重建镜像** | 加 Python 依赖 |
 | `.env.example` | `.env` 的模板（compose 读根目录 `.env`） | 加新的密钥；`REDIS_HOST` 必须是 `petmall-redis` |
-| `docs/docker-deploy-ubuntu-v1.md` | 本文档 | 部署架构有变时更新 |
+| `docs/infra/docker-deploy-ubuntu-v1.md` | 本文档 | 部署架构有变时更新 |
 
 ## 附录 A2：2026-12-03 实际部署记录（与原始预判的差异）
 

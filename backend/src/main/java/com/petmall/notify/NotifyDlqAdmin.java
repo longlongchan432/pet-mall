@@ -18,7 +18,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 站内信死信队列管理（docs/in-site-notification-v1.md §7.4）：查看 + 一键重投。
+ * 站内信死信队列管理（docs/trade/in-site-notification-v1.md §7.4）：查看 + 一键重投。
  *
  * <p>消费 16 次仍失败的消息会进 RocketMQ 的 {@code %DLQ%<consumerGroup>}。
  * 这里用一次性的 PullConsumer 读它（不常驻、不占连接），重投就是把原 body 解析成事件、

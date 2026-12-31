@@ -51,7 +51,7 @@
 
 <script>
 /**
- * 通知列表（docs/in-site-notification-v1.md §10）。
+ * 通知列表（docs/trade/in-site-notification-v1.md §10）。
  * 点击某条：先置已读，再按 bizType/bizId 跳到对应业务页。
  */
 export default {

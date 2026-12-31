@@ -1,4 +1,4 @@
-"""记忆层：L1 会话记忆 + L2 用户长期记忆，存储后端为 Redis（docs/ai-memory-v1.md §11）。
+"""记忆层：L1 会话记忆 + L2 用户长期记忆，存储后端为 Redis（docs/ai/ai-memory-v1.md §11）。
 
 对外函数签名与旧版 JSON 实现完全一致，agent.py / main.py / 前端零改动。
 

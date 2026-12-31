@@ -5,7 +5,7 @@ import java.io.IOException;
 /**
  * 图片落盘。实现方决定落到本机还是远端文件服务器，调用方只认返回的对外 URL。
  *
- * <p>对象前缀决定图片的「寿命」（docs/ai-vision-v1.md §3.2）：
+ * <p>对象前缀决定图片的「寿命」（docs/ai/ai-vision-v1.md §3.2）：
  * <ul>
  *   <li>{@link #PREFIX_PRODUCT} —— 商品图，永久保留，与历史数据同名结构，老图按同名 key 迁移；</li>
  *   <li>{@link #PREFIX_CHAT} —— 会话图，OSS 生命周期 30 天自动删除（不替用户永久存照片）。</li>

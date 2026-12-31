@@ -22,7 +22,7 @@
 
 ## 1. 链路一：RAG 知识库增量索引（`PETMALL_RAG_INDEX`）
 
-设计文档：[rag-event-index-v1.md](rag-event-index-v1.md)（TODO 第 6 项，2026-12-29 完成）
+设计文档：[rag-event-index-v1.md](../ai/rag-event-index-v1.md)（TODO 第 6 项，2026-12-29 完成）
 
 ### 1.1 链路分析
 
@@ -55,7 +55,7 @@
 
 ## 2. 链路二：站内信事件（`PETMALL_NOTIFY`）
 
-设计文档：[in-site-notification-v1.md](in-site-notification-v1.md)（TODO 第 10 项，2026-12-30 全部完成）
+设计文档：[in-site-notification-v1.md](../trade/in-site-notification-v1.md)（TODO 第 10 项，2026-12-30 全部完成）
 
 ### 2.1 链路分析
 
@@ -96,7 +96,7 @@
 
 ## 3. 链路三：延时任务（`PETMALL_TASK`）
 
-设计依据：[TODO.md 第 7 项](TODO.md)（2026-12-31 完成），代码在 `com.petmall.task` 包
+设计依据：[TODO.md 第 7 项](../TODO.md)（2026-12-31 完成），代码在 `com.petmall.task` 包
 
 ### 3.1 链路分析
 

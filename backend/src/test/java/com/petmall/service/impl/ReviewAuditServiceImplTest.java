@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
-/** 评价自动审核规则引擎单测（docs/review-auto-audit-v1.md）。 */
+/** 评价自动审核规则引擎单测（docs/trade/review-auto-audit-v1.md）。 */
 class ReviewAuditServiceImplTest {
 
     private ReviewAuditServiceImpl audit;
